@@ -37,7 +37,7 @@ function CleanRepoRow({ project }: { project: EnvironmentProject }) {
     await cleanRepo().catch((cause: unknown) =>
       toastManager.add({
         type: "error",
-        title: gt("Clean Repo failed"),
+        title: gt`Clean Repo failed`,
         description: gitCommandErrorDetail(cause),
       }),
     );
@@ -52,8 +52,8 @@ function CleanRepoRow({ project }: { project: EnvironmentProject }) {
       disabled={!canCleanRepo || starting}
       title={
         canCleanRepo
-          ? gt("Start an agent thread in the main checkout that cleans up this repository")
-          : gt("Needs permission to start threads")
+          ? gt`Start an agent thread in the main checkout that cleans up this repository`
+          : gt`Needs permission to start threads`
       }
       onClick={() => void start()}
     >

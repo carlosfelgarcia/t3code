@@ -105,9 +105,7 @@ const GitTreeGraphRow = memo(function GitTreeGraphRow({
       </svg>
       {head ? (
         <Badge className="shrink-0">
-          {headBranch === null
-            ? gt("HEAD (detached)")
-            : gt("HEAD → {branch}", { branch: headBranch })}
+          {headBranch === null ? gt`HEAD (detached)` : gt`HEAD → ${{ branch: headBranch }}`}
         </Badge>
       ) : null}
       {branches.map((ref) => (
@@ -125,7 +123,7 @@ const GitTreeGraphRow = memo(function GitTreeGraphRow({
         <Badge
           variant="info"
           className="shrink-0"
-          title={gt("Merged pull request {label}", { label: pullRequest.label })}
+          title={gt`Merged pull request ${{ label: pullRequest.label }}`}
         >
           <PullRequestGlyph.merged aria-hidden />
           {pullRequest.label}

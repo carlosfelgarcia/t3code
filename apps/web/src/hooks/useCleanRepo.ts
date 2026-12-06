@@ -65,7 +65,7 @@ export function useCleanRepo(project: EnvironmentProject) {
           createThread: {
             projectId: project.id,
             title: m(
-              msg("Clean repo", { $context: "title of a thread that cleans up the repository" }),
+              msg({ context: "title of a thread that cleans up the repository" })`Clean repo`,
             ),
             modelSelection,
             runtimeMode,

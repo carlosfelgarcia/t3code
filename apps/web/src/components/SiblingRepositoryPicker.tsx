@@ -103,7 +103,7 @@ export function SiblingRepositoryPicker({
         }}
       >
         <ComboboxTrigger
-          aria-label={gt("Repository")}
+          aria-label={gt`Repository`}
           title={selected?.path ?? ownPath}
           render={<SelectButton size="sm" />}
         >
@@ -111,8 +111,8 @@ export function SiblingRepositoryPicker({
         </ComboboxTrigger>
         <ComboboxPopup align="start" side="bottom" className="w-80">
           <ComboboxSearchInput
-            aria-label={gt("Search repositories")}
-            placeholder={gt("Search repositories…")}
+            aria-label={gt`Search repositories`}
+            placeholder={gt`Search repositories…`}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />

@@ -86,24 +86,16 @@ export function IssueBulkLabelMenu({
         type: "error",
         title:
           mode === "add"
-            ? gt('Could not add "{label}" on {failed} of {total} issues', {
-                label,
-                failed,
-                total: writes.length,
-              })
-            : gt('Could not remove "{label}" on {failed} of {total} issues', {
-                label,
-                failed,
-                total: writes.length,
-              }),
+            ? gt`Could not add "${{ label }}" on ${{ failed }} of ${{ total: writes.length }} issues`
+            : gt`Could not remove "${{ label }}" on ${{ failed }} of ${{ total: writes.length }} issues`,
       });
     }
   };
 
   const disabledReason = !canWrite
-    ? gt("This connection cannot change issues.")
+    ? gt`This connection cannot change issues.`
     : !oneScope
-      ? gt("Select issues from one repository to label them together.")
+      ? gt`Select issues from one repository to label them together.`
       : null;
   const labels = candidatesQuery.data?.labels ?? [];
 
@@ -130,7 +122,7 @@ export function IssueBulkLabelMenu({
         ) : labels.length === 0 ? (
           <p className="px-2 py-1.5 text-xs text-muted-foreground">
             {candidatesQuery.error === null
-              ? gt("This tracker has no labels.")
+              ? gt`This tracker has no labels.`
               : candidatesQuery.error}
           </p>
         ) : (
@@ -145,7 +137,7 @@ export function IssueBulkLabelMenu({
                 <span className="min-w-0 flex-1 truncate">{label.name}</span>
                 {coverage === "some" ? (
                   <span className="text-xs text-muted-foreground">
-                    {gt("some", { $context: "some of the selected issues have this label" })}
+                    {gt({ context: "some of the selected issues have this label" })`some`}
                   </span>
                 ) : null}
               </MenuCheckboxItem>

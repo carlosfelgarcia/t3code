@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { m } from "~/i18n/messages";
@@ -186,22 +187,22 @@ function IssueLabelPicker({
   return (
     <PullRequestCandidatePicker
       icon={<TagIcon className="size-3.5" />}
-      label={gt("Change labels")}
+      label={gt`Change labels`}
       allowed={allowed}
       disabledReason={disabledReason}
       open={open}
       onOpenChange={onOpenChange}
       query={query}
       onQueryChange={setQuery}
-      searchLabel={gt("Search labels")}
+      searchLabel={gt`Search labels`}
       isPending={candidatesQuery.isPending && candidatesQuery.data === null}
       error={candidatesQuery.data === null ? candidatesQuery.error : null}
       candidates={candidates}
-      emptyLabel={gt("This tracker has no labels.")}
-      noMatchLabel={gt("No label matches that.")}
-      errorLabel={gt("The labels could not be read.")}
+      emptyLabel={gt`This tracker has no labels.`}
+      noMatchLabel={gt`No label matches that.`}
+      errorLabel={gt`The labels could not be read.`}
       truncated={candidatesQuery.data?.truncated === true}
-      truncatedLabel={gt("More labels exist than are listed here.")}
+      truncatedLabel={gt`More labels exist than are listed here.`}
       candidateKey={(candidate) => candidate.name}
       onSelect={(candidate) =>
         setPicks({
@@ -227,7 +228,7 @@ function IssueLabelPicker({
             </span>
             {isSelected(draft, candidate.name, applied.has(candidate.name)) ? (
               <CheckIcon
-                aria-label={gt("Applied", { $context: "label is applied to the issue" })}
+                aria-label={gt({ context: "label is applied to the issue" })`Applied`}
                 className="size-3.5 shrink-0"
               />
             ) : null}
@@ -311,22 +312,22 @@ function IssueAssigneePicker({
   return (
     <PullRequestCandidatePicker
       icon={<UserPlusIcon className="size-3.5" />}
-      label={gt("Change assignees")}
+      label={gt`Change assignees`}
       allowed={allowed}
       disabledReason={disabledReason}
       open={open}
       onOpenChange={onOpenChange}
       query={query}
       onQueryChange={setQuery}
-      searchLabel={gt("Search people")}
+      searchLabel={gt`Search people`}
       isPending={(candidatesQuery.isPending && candidatesQuery.data === null) || view.pending}
       error={candidatesQuery.data === null ? candidatesQuery.error : view.error}
       candidates={candidates}
-      emptyLabel={gt("Nobody can be assigned here.")}
-      noMatchLabel={gt("Nobody matches that.")}
-      errorLabel={gt("The people could not be read.")}
+      emptyLabel={gt`Nobody can be assigned here.`}
+      noMatchLabel={gt`Nobody matches that.`}
+      errorLabel={gt`The people could not be read.`}
       truncated={candidatesQuery.data?.truncated === true}
-      truncatedLabel={gt("More people exist than are listed here.")}
+      truncatedLabel={gt`More people exist than are listed here.`}
       candidateKey={(candidate) => candidate.id}
       onSelect={(candidate) =>
         setPicks({
@@ -345,7 +346,7 @@ function IssueAssigneePicker({
           <PullRequestActorLabel actor={candidate} tooltip={false} className="min-w-0 flex-1" />
           {isSelected(draft, candidate.id, issueAssigneeHeld(detail, candidate)) ? (
             <CheckIcon
-              aria-label={gt("Assigned", { $context: "person is assigned to the issue" })}
+              aria-label={gt({ context: "person is assigned to the issue" })`Assigned`}
               className="size-3.5 shrink-0"
             />
           ) : null}
@@ -488,6 +489,9 @@ export function IssueDetailPanel({
         ]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoringScroll = useRef(false);
+  const editTitleButtonRef = useRef<HTMLButtonElement>(null);
+  const titleFormRef = useRef<HTMLFormElement>(null);
+  const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -504,7 +508,7 @@ export function IssueDetailPanel({
     if (detailQuery.error !== null && !detailQuery.isPending) {
       return (
         <PullRequestsUnavailableState
-          title={gt("Could not load this issue")}
+          title={gt`Could not load this issue`}
           error={detailQuery.error}
           onRetry={detailQuery.refresh}
         />
@@ -562,6 +566,15 @@ export function IssueDetailPanel({
     }
   };
 
+  const cancelEditing = (target: "title" | "body") => {
+    flushSync(() => setEditing(null));
+    if (target === "title") {
+      editTitleButtonRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    editDescriptionButtonRef.current?.focus({ preventScroll: true });
+  };
+
   const save = async (patch: { title?: string; body?: string }) => {
     setSaving(true);
     const result = await update({ environmentId, input: { ...reference, ...patch } });
@@ -578,7 +591,11 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
-    setEditing(null);
+    // The disabled input drops focus to body while saving; don't steal it if the user moved on.
+    const active = document.activeElement;
+    const focusHeld = active === document.body || titleFormRef.current?.contains(active) === true;
+    if (patch.title !== undefined && focusHeld) cancelEditing("title");
+    else setEditing(null);
   };
 
   const moveTo = async (state: string) => {
@@ -617,7 +634,7 @@ export function IssueDetailPanel({
             <Button
               size="xs"
               variant="outline"
-              aria-label={gt("Issue state, {state}", { state: currentState.label })}
+              aria-label={gt`Issue state, ${{ state: currentState.label }}`}
               disabled={changingState}
             />
           }
@@ -675,10 +692,7 @@ export function IssueDetailPanel({
             </span>
             <InlineButton
               className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt("Open {issue} on {provider}", {
-                issue: detail.displayKey,
-                provider: tracker.providerName,
-              })}
+              aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
               render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
               onClick={(event) => {
                 event.preventDefault();
@@ -705,7 +719,7 @@ export function IssueDetailPanel({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Refresh issue")}
+              aria-label={gt`Refresh issue`}
               disabled={detailQuery.isPending}
               onClick={() =>
                 void pager.refresh(registry, () => {
@@ -724,7 +738,7 @@ export function IssueDetailPanel({
           {detailQuery.error !== null && !detailQuery.isPending ? (
             <div className="mt-2">
               <Alert variant="error">
-                <AlertTitle>{gt("Could not refresh this issue")}</AlertTitle>
+                <AlertTitle>{gt`Could not refresh this issue`}</AlertTitle>
                 <AlertDescription>{detailQuery.error}</AlertDescription>
               </Alert>
             </div>
@@ -732,17 +746,18 @@ export function IssueDetailPanel({
 
           {editing === "title" ? (
             <form
+              ref={titleFormRef}
               className="mt-1 flex items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 const next = titleDraft.trim();
                 if (next.length > 0 && next !== detail.title) void save({ title: next });
-                else setEditing(null);
+                else cancelEditing("title");
               }}
             >
               <Input
                 autoFocus
-                aria-label={gt("Issue title")}
+                aria-label={gt`Issue title`}
                 value={titleDraft}
                 disabled={saving}
                 onChange={(event) => setTitleDraft(event.target.value)}
@@ -750,7 +765,7 @@ export function IssueDetailPanel({
                   if (event.key !== "Escape") return;
                   event.preventDefault();
                   event.stopPropagation();
-                  setEditing(null);
+                  cancelEditing("title");
                 }}
               />
               <Button type="submit" size="sm" disabled={saving}>
@@ -761,7 +776,7 @@ export function IssueDetailPanel({
                 size="sm"
                 variant="outline"
                 disabled={saving}
-                onClick={() => setEditing(null)}
+                onClick={() => cancelEditing("title")}
               >
                 <T>Cancel</T>
               </Button>
@@ -773,7 +788,8 @@ export function IssueDetailPanel({
               </h2>
               {canEdit ? (
                 <PullRequestEditButton
-                  aria-label={gt("Edit title")}
+                  ref={editTitleButtonRef}
+                  aria-label={gt`Edit title`}
                   onClick={() => {
                     setTitleDraft(detail.title);
                     setEditing("title");
@@ -813,7 +829,7 @@ export function IssueDetailPanel({
           />
 
           <div className="mt-4 space-y-2">
-            <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={gt("Labels")}>
+            <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={gt`Labels`}>
               <span className="flex min-w-0 flex-wrap items-center gap-1">
                 {detail.labels.length === 0 ? (
                   <span className="text-muted-foreground">
@@ -836,13 +852,13 @@ export function IssueDetailPanel({
                     detail={detail}
                     allowed={canLabel}
                     disabledReason={
-                      blocked ?? gt("Changing labels needs triage access on this tracker.")
+                      blocked ?? gt`Changing labels needs triage access on this tracker.`
                     }
                   />
                 ) : null}
               </span>
             </PullRequestMetaRow>
-            <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt("Assignees")}>
+            <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt`Assignees`}>
               <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                 {detail.assignees.length === 0 ? (
                   <span className="text-muted-foreground">
@@ -860,7 +876,7 @@ export function IssueDetailPanel({
                     detail={detail}
                     allowed={canAssign}
                     disabledReason={
-                      blocked ?? gt("Changing assignees needs triage access on this tracker.")
+                      blocked ?? gt`Changing assignees needs triage access on this tracker.`
                     }
                   />
                 ) : null}
@@ -871,12 +887,14 @@ export function IssueDetailPanel({
 
         <PullRequestSection
           key={`description:${detail.url}`}
-          title={gt("Description")}
+          openKey={`${scrollKey}:description`}
+          title={gt`Description`}
           keepMounted
           actions={
             canEdit && editing !== "body" ? (
               <PullRequestEditButton
-                aria-label={gt("Edit description")}
+                ref={editDescriptionButtonRef}
+                aria-label={gt`Edit description`}
                 onClick={() => setEditing("body")}
               />
             ) : null
@@ -889,18 +907,16 @@ export function IssueDetailPanel({
                 cwd={cwd}
                 environmentId={environmentId}
                 threadRef={threadRef}
-                label={gt("Description")}
+                label={gt`Description`}
                 completionScope={null}
                 saving={saving}
                 allowEmpty
                 onSave={(next) => void save({ body: next })}
-                onCancel={() => setEditing(null)}
+                onCancel={() => cancelEditing("body")}
               />
             ) : (
               <PullRequestMarkdown
-                text={
-                  detail.body.trim().length > 0 ? detail.body : gt("_No description provided._")
-                }
+                text={detail.body.trim().length > 0 ? detail.body : gt`_No description provided._`}
                 cwd={cwd}
                 environmentId={environmentId}
                 threadRef={threadRef}
@@ -927,7 +943,11 @@ export function IssueDetailPanel({
         ) : null}
 
         {detail.linkedPullRequests.length > 0 ? (
-          <PullRequestSection key={`linked:${detail.url}`} title={gt("Linked pull requests")}>
+          <PullRequestSection
+            key={`linked:${detail.url}`}
+            openKey={`${scrollKey}:linked`}
+            title={gt`Linked pull requests`}
+          >
             <div className="flex flex-col gap-1">
               {detail.linkedPullRequests.map((link) => (
                 <LinkedPullRequestRow
@@ -953,10 +973,11 @@ export function IssueDetailPanel({
 
         <PullRequestSection
           key={`activity:${detail.url}`}
+          openKey={`${scrollKey}:activity`}
           title={
             detail.commentCount > 0
-              ? gt("Activity ({count})", { count: detail.commentCount })
-              : gt("Activity")
+              ? gt`Activity (${{ count: detail.commentCount }})`
+              : gt`Activity`
           }
         >
           <div className="flex flex-col gap-3">
@@ -994,7 +1015,7 @@ export function IssueDetailPanel({
                       <PullRequestActorLabel actor={item.comment.author} />
                       {item.comment.internal ? (
                         <Badge size="sm" variant="warning">
-                          {gt("Internal note")}
+                          {gt`Internal note`}
                         </Badge>
                       ) : null}
                       {item.comment.url ? (
@@ -1018,6 +1039,7 @@ export function IssueDetailPanel({
                     </PullRequestMetaLine>
                   </h3>
                   <PullRequestCommentBody
+                    expandedKey={`${scrollKey}:${item.comment.id}`}
                     text={item.comment.body}
                     cwd={cwd}
                     environmentId={environmentId}
@@ -1057,7 +1079,7 @@ export function IssueDetailPanel({
           environmentId={environmentId}
           reference={reference}
           issueUrl={detail.url}
-          blocked={canComment ? null : (blocked ?? gt("You cannot comment here."))}
+          blocked={canComment ? null : (blocked ?? gt`You cannot comment here.`)}
           audiences={detail.commentAudiences === true}
         />
       ) : null}

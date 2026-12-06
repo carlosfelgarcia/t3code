@@ -31,22 +31,19 @@ export function IssueRelationsSection({
     threadRef === null ? ISSUES_PANEL_REF : undefined,
   );
   const groups = [
-    { title: gt("Parent issue"), rows: relations.parent === null ? [] : [relations.parent] },
+    { title: gt`Parent issue`, rows: relations.parent === null ? [] : [relations.parent] },
     {
       title:
         relations.subIssuesTotal > 0
-          ? gt("Sub-issues ({completed}/{total})", {
-              completed: relations.subIssuesCompleted,
-              total: relations.subIssuesTotal,
-            })
-          : gt("Sub-issues"),
+          ? gt`Sub-issues (${{ completed: relations.subIssuesCompleted }}/${{ total: relations.subIssuesTotal }})`
+          : gt`Sub-issues`,
       rows: relations.subIssues,
     },
     {
-      title: gt("Blocked by", { $context: "issues that block this issue" }),
+      title: gt({ context: "issues that block this issue" })`Blocked by`,
       rows: relations.blockedBy,
     },
-    { title: gt("Blocking", { $context: "issues this issue blocks" }), rows: relations.blocking },
+    { title: gt({ context: "issues this issue blocks" })`Blocking`, rows: relations.blocking },
   ].filter((group) => group.rows.length > 0);
   if (groups.length === 0) return null;
 

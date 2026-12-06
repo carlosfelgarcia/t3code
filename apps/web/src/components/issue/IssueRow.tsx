@@ -164,18 +164,10 @@ function IssueRowRelations({ summary }: { summary: IssueRelationSummary }) {
             <BanIcon aria-hidden className="size-3 shrink-0" />
             <span className="truncate">
               {named.length === 0
-                ? gt(
-                    "{count, plural, one {Blocked by {count} issue} other {Blocked by {count} issues}}",
-                    { count },
-                  )
+                ? gt`{count, plural, one {Blocked by ${{ count }} issue} other {Blocked by ${{ count }} issues}}`
                 : hidden > 0
-                  ? gt("Blocked by {keys} +{hidden}", {
-                      keys: named.map((blocker) => blocker.displayKey).join(", "),
-                      hidden,
-                    })
-                  : gt("Blocked by {keys}", {
-                      keys: named.map((blocker) => blocker.displayKey).join(", "),
-                    })}
+                  ? gt`Blocked by ${{ keys: named.map((blocker) => blocker.displayKey).join(", ") }} +${{ hidden }}`
+                  : gt`Blocked by ${{ keys: named.map((blocker) => blocker.displayKey).join(", ") }}`}
             </span>
           </TooltipTrigger>
           <TooltipPopup>
@@ -187,10 +179,8 @@ function IssueRowRelations({ summary }: { summary: IssueRelationSummary }) {
             {count > summary.openBlockers.length ? (
               <div>
                 {summary.openBlockers.length === 0
-                  ? gt("{count, plural, one {{count} open issue} other {{count} open issues}}", {
-                      count,
-                    })
-                  : gt("and {count} more", { count: count - summary.openBlockers.length })}
+                  ? gt`{count, plural, one {${{ count }} open issue} other {${{ count }} open issues}}`
+                  : gt`and ${{ count: count - summary.openBlockers.length }} more`}
               </div>
             ) : null}
           </TooltipPopup>
@@ -205,10 +195,7 @@ function IssueRowRelations({ summary }: { summary: IssueRelationSummary }) {
             </span>
           </TooltipTrigger>
           <TooltipPopup>
-            {gt(
-              "{total, plural, one {{completed} of {total} sub-issue completed} other {{completed} of {total} sub-issues completed}}",
-              { completed: summary.subIssuesCompleted, total: summary.subIssuesTotal },
-            )}
+            {gt`{total, plural, one {${{ completed: summary.subIssuesCompleted }} of ${{ total: summary.subIssuesTotal }} sub-issue completed} other {${{ completed: summary.subIssuesCompleted }} of ${{ total: summary.subIssuesTotal }} sub-issues completed}}`}
           </TooltipPopup>
         </Tooltip>
       ) : null}

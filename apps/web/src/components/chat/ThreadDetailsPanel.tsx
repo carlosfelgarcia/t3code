@@ -333,18 +333,16 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           issues: show.issues ? (
             <ThreadDetailsViewRow
               Icon={CircleDotIcon}
-              label={gt("Issues")}
-              title={gt("Show this repository's GitHub issues in the panel")}
+              label={gt`Issues`}
+              title={gt`Show this repository's GitHub issues in the panel`}
               onOpen={props.onOpenIssues}
             />
           ) : null,
           gitTree: show.gitTree ? (
             <ThreadDetailsViewRow
               Icon={GitGraphIcon}
-              label={gt("Git Tree")}
-              title={gt(
-                "Show the commit graph and branches of this thread's checkout in the panel",
-              )}
+              label={gt`Git Tree`}
+              title={gt`Show the commit graph and branches of this thread's checkout in the panel`}
               onOpen={props.onOpenGitTree}
             />
           ) : null,
