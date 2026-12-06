@@ -35,11 +35,11 @@ export function useNewThreadOnBranch({
 
   /** Why a thread cannot start on `ref`, or `null` when it can. */
   const blockedReason = (ref: VcsRef): string | null => {
-    if (project === null) return gt("Add {name} as a project to start a thread", { name });
-    if (!canStartThreads) return gt("Needs permission to start threads");
+    if (project === null) return gt`Add ${{ name }} as a project to start a thread`;
+    if (!canStartThreads) return gt`Needs permission to start threads`;
     const checkout = resolveNewThreadCheckout({ ref, workspaceRoot: project.workspaceRoot });
     if (checkout.kind === "create-worktree" && !canCreateWorktree) {
-      return gt("Needs source control write access to create a worktree");
+      return gt`Needs source control write access to create a worktree`;
     }
     return null;
   };

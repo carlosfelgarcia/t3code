@@ -29,7 +29,7 @@ export function IssueThreadActions({
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={gt("Add to composer")}
+                aria-label={gt`Add to composer`}
                 onClick={() => addIssueToComposer(composerDraftTarget, issue)}
               />
             }
@@ -47,7 +47,7 @@ export function IssueThreadActions({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Start thread")}
+              aria-label={gt`Start thread`}
               disabled={opening}
               onClick={() => void start(environmentId, issue)}
             />

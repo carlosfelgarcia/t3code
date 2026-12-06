@@ -89,37 +89,34 @@ export function GitTreeView({
   };
 
   const runPull = () =>
-    run("pull", gt("Pull failed"), async () => {
+    run("pull", gt`Pull failed`, async () => {
       const result = await pull({ environmentId, input: { cwd } });
       if (result._tag === "Failure") throw failureOf(result);
       return result.value.status === "pulled"
-        ? gt("Pulled {branch}", { branch: result.value.refName })
-        : gt("{branch} is up to date", { branch: result.value.refName });
+        ? gt`Pulled ${{ branch: result.value.refName }}`
+        : gt`${{ branch: result.value.refName }} is up to date`;
     });
   const runPush = () =>
-    run("push", gt("Push failed"), async () => {
+    run("push", gt`Push failed`, async () => {
       const result = await push({ environmentId, input: { cwd } });
       if (result._tag === "Failure") throw failureOf(result);
       if (result.value.status !== "pushed") {
-        return gt("{branch} is up to date", { branch: result.value.refName });
+        return gt`${{ branch: result.value.refName }} is up to date`;
       }
       return result.value.upstreamRef
-        ? gt("Pushed {branch} to {upstream}", {
-            branch: result.value.refName,
-            upstream: result.value.upstreamRef,
-          })
-        : gt("Pushed {branch}", { branch: result.value.refName });
+        ? gt`Pushed ${{ branch: result.value.refName }} to ${{ upstream: result.value.upstreamRef }}`
+        : gt`Pushed ${{ branch: result.value.refName }}`;
     });
   const runFetchPrune = () =>
-    run("fetch", gt("Fetch failed"), async () => {
+    run("fetch", gt`Fetch failed`, async () => {
       const result = await fetchPrune({ environmentId, input: { cwd } });
       if (result._tag === "Failure") throw failureOf(result);
-      return gt("Fetched and pruned remotes");
+      return gt`Fetched and pruned remotes`;
     });
-  const runRefresh = () => run("refresh", gt("Refresh failed"), async () => null);
+  const runRefresh = () => run("refresh", gt`Refresh failed`, async () => null);
 
   const runCleanRepo = (cleanRepo: () => Promise<void>) =>
-    run("clean", gt("Clean Repo failed"), async () => {
+    run("clean", gt`Clean Repo failed`, async () => {
       await cleanRepo();
       return null;
     });
@@ -132,7 +129,7 @@ export function GitTreeView({
     });
     setDeleting(null);
     if (result._tag === "Success") {
-      toastManager.add({ type: "success", title: gt("Deleted {branch}", { branch: ref.name }) });
+      toastManager.add({ type: "success", title: gt`Deleted ${{ branch: ref.name }}` });
       await reload();
       return;
     }
@@ -143,10 +140,7 @@ export function GitTreeView({
         : undefined;
     if (!force && reason === "branch_not_merged") {
       const confirmed = await requestConfirmDialog(
-        `${gt("Force delete {branch}?", { branch: ref.name })}\n${gt(
-          "{branch} has commits that are not merged into its upstream or HEAD. Force deleting discards them.",
-          { branch: ref.name },
-        )}`,
+        `${gt`Force delete ${{ branch: ref.name }}?`}\n${gt`${{ branch: ref.name }} has commits that are not merged into its upstream or HEAD. Force deleting discards them.`}`,
         { variant: "destructive" },
       );
       if (confirmed === true) await removeBranch(ref, true);
@@ -154,7 +148,7 @@ export function GitTreeView({
     }
     toastManager.add({
       type: "error",
-      title: gt("Could not delete {branch}", { branch: ref.name }),
+      title: gt`Could not delete ${{ branch: ref.name }}`,
       description: gitCommandErrorDetail(failure),
     });
     await reload();
@@ -171,7 +165,7 @@ export function GitTreeView({
     if (failure === null) return;
     toastManager.add({
       type: "error",
-      title: gt("Could not start a thread on {branch}", { branch: ref.name }),
+      title: gt`Could not start a thread on ${{ branch: ref.name }}`,
       description: failure,
     });
     await reload();
@@ -193,7 +187,7 @@ export function GitTreeView({
     if (index !== -1) void listRef.current?.scrollToIndex({ index, animated: false });
   };
   const busy = running !== null;
-  const writeTitle = canWrite ? undefined : gt("Needs source control write access");
+  const writeTitle = canWrite ? undefined : gt`Needs source control write access`;
   const branchBusy = deleting !== null || opening !== null;
   const currentBlockedReason = currentRef === null ? null : newThread.blockedReason(currentRef);
 
@@ -204,27 +198,27 @@ export function GitTreeView({
         size="sm"
         variant="outline"
         disabled={!canWrite || busy || currentRef === null}
-        title={writeTitle ?? gt("Fast-forward the current branch from its upstream")}
+        title={writeTitle ?? gt`Fast-forward the current branch from its upstream`}
         onClick={() => void runPull()}
       >
         {running === "pull" ? <Spinner aria-hidden /> : <ArrowDownIcon aria-hidden />}
-        {gt("Pull")}
+        {gt`Pull`}
       </Button>
       <Button
         size="sm"
         variant="outline"
         disabled={!canWrite || busy || currentRef === null}
-        title={writeTitle ?? gt("Push the current branch, setting its upstream if needed")}
+        title={writeTitle ?? gt`Push the current branch, setting its upstream if needed`}
         onClick={() => void runPush()}
       >
         {running === "push" ? <Spinner aria-hidden /> : <ArrowUpIcon aria-hidden />}
-        {gt("Push", { $context: "verb, git action" })}
+        {gt({ context: "verb, git action" })`Push`}
       </Button>
       <Button
         size="sm"
         variant="outline"
         disabled={!canWrite || busy || data?.isRepo !== true}
-        title={writeTitle ?? gt("Fetch every remote and remove stale remote-tracking branches")}
+        title={writeTitle ?? gt`Fetch every remote and remove stale remote-tracking branches`}
         onClick={() => void runFetchPrune()}
       >
         {running === "fetch" ? <Spinner aria-hidden /> : <RefreshCwIcon aria-hidden />}
@@ -236,9 +230,8 @@ export function GitTreeView({
         disabled={busy || branchBusy || currentRef === null || currentBlockedReason !== null}
         title={
           currentRef === null
-            ? gt("Check out a branch to start a thread on it")
-            : (currentBlockedReason ??
-              gt("Start a new thread on {branch}", { branch: currentRef.name }))
+            ? gt`Check out a branch to start a thread on it`
+            : (currentBlockedReason ?? gt`Start a new thread on ${{ branch: currentRef.name }}`)
         }
         onClick={() => {
           if (currentRef !== null) void openThread(currentRef);
@@ -249,17 +242,17 @@ export function GitTreeView({
         ) : (
           <MessageSquarePlusIcon aria-hidden />
         )}
-        {gt("New thread")}
+        {gt`New thread`}
       </Button>
       {project === null ? (
         <Button
           size="sm"
           variant="outline"
           disabled
-          title={gt("Add {name} as a project to clean it", { name })}
+          title={gt`Add ${{ name }} as a project to clean it`}
         >
           <BrushCleaningIcon aria-hidden />
-          {gt("Clean Repo")}
+          {gt`Clean Repo`}
         </Button>
       ) : (
         <CleanRepoButton
@@ -272,7 +265,7 @@ export function GitTreeView({
       <Button
         size="icon-sm"
         variant="ghost"
-        aria-label={gt("Refresh Git tree")}
+        aria-label={gt`Refresh Git tree`}
         disabled={busy}
         onClick={() => void runRefresh()}
       >
@@ -303,7 +296,7 @@ export function GitTreeView({
     return (
       <div className="@container/git-tree flex min-h-0 flex-1 border-t border-border/60">
         <aside
-          aria-label={gt("Branches")}
+          aria-label={gt`Branches`}
           className="flex w-56 shrink-0 flex-col overflow-y-auto border-r border-border/60 py-2 @2xl/git-tree:w-72"
         >
           {data.refs.map((ref) => (
@@ -399,11 +392,11 @@ function BranchRow({
   const inWorktree = branch.worktreePath !== null && !branch.current;
   const upstream = branch.upstreamRef?.replace(/^refs\/(?:remotes|heads)\//, "");
   const deleteTitle = branch.current
-    ? gt("The current branch cannot be deleted")
+    ? gt`The current branch cannot be deleted`
     : inWorktree
-      ? gt("Checked out in {path}", { path: branch.worktreePath })
-      : gt("Delete {name}", { name: branch.name });
-  const newThreadLabel = gt("New thread on {branch}", { branch: branch.name });
+      ? gt`Checked out in ${{ path: branch.worktreePath }}`
+      : gt`Delete ${{ name: branch.name }}`;
+  const newThreadLabel = gt`New thread on ${{ branch: branch.name }}`;
   return (
     <div className="group flex items-center gap-1 px-2">
       <button
@@ -422,12 +415,12 @@ function BranchRow({
           <span className={cn("truncate", branch.current && "font-medium")}>{branch.name}</span>
           {branch.current ? (
             <Badge variant="info">
-              {gt("current", { $context: "git ref badge, the checked-out branch" })}
+              {gt({ context: "git ref badge, the checked-out branch" })`current`}
             </Badge>
           ) : null}
           {inWorktree ? (
             <FolderTreeIcon
-              aria-label={gt("Checked out in {path}", { path: branch.worktreePath })}
+              aria-label={gt`Checked out in ${{ path: branch.worktreePath }}`}
               className="size-3.5 shrink-0 text-muted-foreground"
             />
           ) : null}
@@ -442,14 +435,10 @@ function BranchRow({
             ) : (
               <>
                 {branch.ahead ? (
-                  <span aria-label={gt("{count} to push", { count: branch.ahead })}>
-                    ↑{branch.ahead}
-                  </span>
+                  <span aria-label={gt`${{ count: branch.ahead }} to push`}>↑{branch.ahead}</span>
                 ) : null}
                 {branch.behind ? (
-                  <span aria-label={gt("{count} to pull", { count: branch.behind })}>
-                    ↓{branch.behind}
-                  </span>
+                  <span aria-label={gt`${{ count: branch.behind }} to pull`}>↓{branch.behind}</span>
                 ) : null}
               </>
             )}
@@ -469,7 +458,7 @@ function BranchRow({
       <Button
         size="icon-sm"
         variant="ghost"
-        aria-label={gt("Delete {name}", { name: branch.name })}
+        aria-label={gt`Delete ${{ name: branch.name }}`}
         title={deleteTitle}
         disabled={!canDelete || branch.current || inWorktree}
         onClick={onDelete}
@@ -500,13 +489,13 @@ function CleanRepoButton({
       disabled={!canCleanRepo || disabled}
       title={
         canCleanRepo
-          ? gt("Start an agent thread in the main checkout that cleans up this repository")
-          : gt("Needs permission to start threads")
+          ? gt`Start an agent thread in the main checkout that cleans up this repository`
+          : gt`Needs permission to start threads`
       }
       onClick={() => onClean(cleanRepo)}
     >
       {running ? <Spinner aria-hidden /> : <BrushCleaningIcon aria-hidden />}
-      {gt("Clean Repo")}
+      {gt`Clean Repo`}
     </Button>
   );
 }

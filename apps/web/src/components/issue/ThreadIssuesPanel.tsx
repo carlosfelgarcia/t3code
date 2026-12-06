@@ -64,7 +64,7 @@ import type { DraftId } from "~/composerDraftStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { readLocalApi } from "~/localApi";
-import { m } from "~/i18n/messages";
+import { m, type Unresolved } from "~/i18n/messages";
 import { newProjectId } from "~/lib/utils";
 import {
   type IssuesPanelSurface,
@@ -90,26 +90,26 @@ import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import { addIssueToComposer, useStartIssueThread } from "./issueThreads";
 
 const STATE_OPTIONS = [
-  { value: "open", label: msg("Open", { $context: "issue state" }), Icon: IssueGlyph.issue },
-  { value: "closed", label: msg("Closed", { $context: "issue state" }), Icon: CircleCheckIcon },
-  { value: "all", label: msg("All", { $context: "issue filter" }), Icon: LayersIcon },
-] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueListState>>;
+  { value: "open", label: msg({ context: "issue state" })`Open`, Icon: IssueGlyph.issue },
+  { value: "closed", label: msg({ context: "issue state" })`Closed`, Icon: CircleCheckIcon },
+  { value: "all", label: msg({ context: "issue filter" })`All`, Icon: LayersIcon },
+] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<IssueListState>>>;
 
 const INVOLVEMENT_OPTIONS = [
-  { value: "all", label: msg("Everyone", { $context: "issue filter" }), Icon: UsersIcon },
+  { value: "all", label: msg({ context: "issue filter" })`Everyone`, Icon: UsersIcon },
   { value: "assigned", label: msg("Assigned to me"), Icon: UserCheckIcon },
   { value: "authored", label: msg("Opened by me"), Icon: PenLineIcon },
   { value: "mentioned", label: msg("Mentioning me"), Icon: AtSignIcon },
-] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueInvolvement>>;
+] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<IssueInvolvement>>>;
 
 const SORT_OPTIONS = [
   {
     value: "created",
-    label: msg("Newest", { $context: "sort order" }),
+    label: msg({ context: "sort order" })`Newest`,
     Icon: CalendarArrowDownIcon,
   },
   { value: "updated", label: msg("Recently updated"), Icon: ClockIcon },
-] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueListSort>>;
+] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<IssueListSort>>>;
 
 const PAGE_SIZE = 50;
 const NO_HIDDEN_PROJECTS: ReadonlySet<string> = new Set();
@@ -216,9 +216,7 @@ function AddSiblingAsProject({
     setPending(false);
     if (result._tag === "Failure") {
       const failure = squashAtomCommandFailure(result);
-      setError(
-        failure instanceof Error ? failure.message : gt("T3 Code could not add the project."),
-      );
+      setError(failure instanceof Error ? failure.message : gt`T3 Code could not add the project.`);
     }
   };
   return (
@@ -227,13 +225,13 @@ function AddSiblingAsProject({
         <IssueGlyph.issue />
       </EmptyMedia>
       <EmptyHeader>
-        <EmptyTitle>{gt("{name} is not a project yet", { name: sibling.name })}</EmptyTitle>
+        <EmptyTitle>{gt`${{ name: sibling.name }} is not a project yet`}</EmptyTitle>
         <EmptyDescription>
-          {error ?? gt("Add it as a project to list its issues. It will show in the sidebar.")}
+          {error ?? gt`Add it as a project to list its issues. It will show in the sidebar.`}
         </EmptyDescription>
       </EmptyHeader>
       <Button size="sm" disabled={pending} onClick={() => void add()}>
-        {pending ? gt("Adding…") : gt("Add as project")}
+        {pending ? gt`Adding…` : gt`Add as project`}
       </Button>
     </Empty>
   );
@@ -365,8 +363,8 @@ function IssueList({
   const noneAnswered = list.answers.length === 0;
   const body = !issuesSupported ? (
     <PullRequestsUnavailableState
-      title={gt("Issues unavailable")}
-      error={gt("Update this environment's T3 Code server to browse issues.")}
+      title={gt`Issues unavailable`}
+      error={gt`Update this environment's T3 Code server to browse issues.`}
     />
   ) : noneAnswered && list.isPending ? (
     <PullRequestListGhost />
@@ -386,9 +384,7 @@ function IssueList({
           <T>No issue tracker</T>
         </EmptyTitle>
         <EmptyDescription>
-          {gt("{project} has no remote on a supported tracker, and no tracker is bound to it.", {
-            project: project.title,
-          })}
+          {gt`${{ project: project.title }} has no remote on a supported tracker, and no tracker is bound to it.`}
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
@@ -407,7 +403,7 @@ function IssueList({
             ) : null}
             {!group.tracker.configured ? (
               <p className="px-3 text-sm text-muted-foreground">
-                {group.tracker.detail ?? gt("This tracker cannot be read right now.")}
+                {group.tracker.detail ?? gt`This tracker cannot be read right now.`}
               </p>
             ) : null}
             {group.errors.map((error) => (
@@ -449,7 +445,7 @@ function IssueList({
                   }}
                 >
                   <Checkbox
-                    aria-label={gt("Select {key}", { key: row.displayKey })}
+                    aria-label={gt`Select ${{ key: row.displayKey }}`}
                     checked={selection.keys.has(key)}
                     onCheckedChange={() => toggleSelected(key, false)}
                   />
@@ -502,8 +498,8 @@ function IssueList({
         <div className="min-w-32 flex-1">
           <PullRequestSearchInput
             value={query}
-            label={gt("Search issues")}
-            placeholder={gt("Search issues")}
+            label={gt`Search issues`}
+            placeholder={gt`Search issues`}
             busy={query !== debouncedQuery || (debouncedQuery.length > 0 && list.isPending)}
             onChange={(next) => {
               clearSelection();
@@ -513,9 +509,9 @@ function IssueList({
           />
         </div>
         <PullRequestCompactFilterMenu
-          label={gt("Sort issues")}
+          label={gt`Sort issues`}
           triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-          triggerLabel={gt("Sort", { $context: "verb, button that sorts a list" })}
+          triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
           outlined
           value={sort}
           options={resolveFilterOptions(SORT_OPTIONS, resolve)}
@@ -541,7 +537,7 @@ function IssueList({
         <Button
           size="icon"
           variant="outline"
-          aria-label={gt("Refresh issues")}
+          aria-label={gt`Refresh issues`}
           onClick={list.refresh}
           disabled={list.isPending}
         >
@@ -551,7 +547,7 @@ function IssueList({
       {selectedRows.length > 0 ? (
         <div className="flex items-center gap-2 border-b px-3 py-1.5 text-xs">
           <span className="text-muted-foreground tabular-nums">
-            {gt("{count} selected", { count: selectedRows.length })}
+            {gt`${{ count: selectedRows.length }} selected`}
           </span>
           <IssueBulkLabelMenu environmentId={environmentId} rows={selectedRows} />
           <span className="flex-1" />
@@ -578,7 +574,7 @@ function IssueList({
       >
         {linkedIssues.length > 0 ? (
           <section
-            aria-label={gt("Linked issues")}
+            aria-label={gt`Linked issues`}
             className="mb-3 flex flex-col border-b border-border/60 px-1 pb-2"
           >
             <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
@@ -623,22 +619,20 @@ function useIssueRowMenu(
     const linked = (thread?.issues ?? []).some((existing) => threadIssueKeysEqual(existing, key));
     const sameEnvironment = row.environmentId === threadRef.environmentId;
     const items: ContextMenuItem<IssueRowMenuAction>[] = [
-      { id: "start-thread", label: gt("Start thread"), icon: "message-square-plus" },
-      { id: "add-to-composer", label: gt("Add to composer") },
+      { id: "start-thread", label: gt`Start thread`, icon: "message-square-plus" },
+      { id: "add-to-composer", label: gt`Add to composer` },
       ...(thread !== null && canOperate && sameEnvironment
         ? [
             {
               id: "link" as const,
-              label: linked ? gt("Unlink from this thread") : gt("Link to this thread"),
+              label: linked ? gt`Unlink from this thread` : gt`Link to this thread`,
             },
           ]
         : []),
-      { id: "copy-link", label: gt("Copy link"), icon: "copy", separatorBefore: true },
+      { id: "copy-link", label: gt`Copy link`, icon: "copy", separatorBefore: true },
       {
         id: "open-external",
-        label: gt("Open on {provider}", {
-          provider: issueTrackerPresentation(row.tracker).providerName,
-        }),
+        label: gt`Open on ${{ provider: issueTrackerPresentation(row.tracker).providerName }}`,
       },
     ];
     const action = await api.contextMenu.show(items, position).catch(() => null);
@@ -665,7 +659,7 @@ function useIssueRowMenu(
         if (result._tag === "Failure") {
           toastManager.add({
             type: "error",
-            title: linked ? gt("Could not unlink the issue") : gt("Could not link the issue"),
+            title: linked ? gt`Could not unlink the issue` : gt`Could not link the issue`,
           });
         }
         return;
@@ -675,11 +669,11 @@ function useIssueRowMenu(
           target: "issue link",
           unavailableMessage: msg("Clipboard API is unavailable while copying the issue link."),
           failureMessage: msg("Failed to copy the issue link to the clipboard."),
-        }).catch(() => toastManager.add({ type: "error", title: gt("Could not copy the link") }));
+        }).catch(() => toastManager.add({ type: "error", title: gt`Could not copy the link` }));
       case "open-external":
         return api.shell
           .openExternal(row.url)
-          .catch(() => toastManager.add({ type: "error", title: gt("Could not open the link") }));
+          .catch(() => toastManager.add({ type: "error", title: gt`Could not open the link` }));
     }
   };
 }

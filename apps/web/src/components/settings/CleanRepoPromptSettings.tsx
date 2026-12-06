@@ -27,11 +27,11 @@ export function CleanRepoPromptSettings() {
       serverScoped
       settingKeys={["cleanRepoPrompt"]}
       {...setting("clean-repo-prompt")}
-      description={gt("The message Clean Repo sends to its agent. Clear it to use the default.")}
+      description={gt`The message Clean Repo sends to its agent. Clear it to use the default.`}
       resetAction={
         mixed || settings.cleanRepoPrompt !== "" ? (
           <SettingResetButton
-            ariaLabel={gt("Reset Clean Repo prompt to default")}
+            ariaLabel={gt`Reset Clean Repo prompt to default`}
             onClick={() => updateSettings({ cleanRepoPrompt: "" })}
           />
         ) : null
@@ -40,7 +40,7 @@ export function CleanRepoPromptSettings() {
       <div className="mt-3 max-w-2xl pb-3.5">
         <Textarea
           key={`${scopeKey}:${mixed}:${settings.cleanRepoPrompt}`}
-          aria-label={gt("Clean Repo prompt")}
+          aria-label={gt`Clean Repo prompt`}
           onChange={() => {
             edited.current = true;
           }}
@@ -48,7 +48,7 @@ export function CleanRepoPromptSettings() {
           defaultValue={mixed ? "" : settings.cleanRepoPrompt || DEFAULT_CLEAN_REPO_PROMPT}
           placeholder={
             mixed
-              ? gt("Mixed. Enter a prompt to apply to all selected targets.")
+              ? gt`Mixed. Enter a prompt to apply to all selected targets.`
               : DEFAULT_CLEAN_REPO_PROMPT
           }
           onBlur={(event) => {
