@@ -23,6 +23,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { contextBudget, formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -194,6 +195,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -208,7 +210,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
           tone={budget.tone === "success" ? null : budget.tone}
           tick={tick}
           muted
-          value={`${formatContextWindowTokens(usage.usedTokens)} / ${formatContextWindowTokens(budget.budgetTokens)}`}
+          value={`${formatContextWindowTokens(usage.usedTokens, formattingLocale)} / ${formatContextWindowTokens(budget.budgetTokens, formattingLocale)}`}
           ariaValue={gt`${{ used }}% of budget used`}
           tooltip={
             <>
@@ -218,7 +220,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
               </span>
               {budget.modelWindowTokens !== null ? (
                 <span className="text-muted-foreground">
-                  {gt`Model window ${{ tokens: formatContextWindowTokens(budget.modelWindowTokens) }}`}
+                  {gt`Model window ${{ tokens: formatContextWindowTokens(budget.modelWindowTokens, formattingLocale) }}`}
                 </span>
               ) : null}
               {threshold !== null && threshold > 0 ? (
