@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, VcsRef } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -59,6 +59,7 @@ export function GitTreeView({
   picker: React.ReactNode;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const { data, error, loadingMore, reload, loadMore } = useGitTreeData(environmentId, cwd);
   const [running, setRunning] = useState<Operation | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -77,7 +78,7 @@ export function GitTreeView({
     setRunning(operation);
     const outcome = await action().then(
       (success) => ({ success, failure: null }),
-      (cause: unknown) => ({ success: null, failure: gitCommandErrorDetail(cause) }),
+      (cause: unknown) => ({ success: null, failure: gitCommandErrorDetail(cause, resolve) }),
     );
     setRunning(null);
     if (outcome.failure !== null) {
@@ -149,7 +150,7 @@ export function GitTreeView({
     toastManager.add({
       type: "error",
       title: gt`Could not delete ${{ branch: ref.name }}`,
-      description: gitCommandErrorDetail(failure),
+      description: gitCommandErrorDetail(failure, resolve),
     });
     await reload();
   };
@@ -159,7 +160,7 @@ export function GitTreeView({
     setOpening(ref.name);
     const failure = await newThread.openThread(ref).then(
       () => null,
-      (cause: unknown) => gitCommandErrorDetail(cause),
+      (cause: unknown) => gitCommandErrorDetail(cause, resolve),
     );
     setOpening(null);
     if (failure === null) return;

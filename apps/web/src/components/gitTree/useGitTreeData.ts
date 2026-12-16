@@ -7,10 +7,10 @@ import {
   type VcsCommitGraphCommit,
   type VcsRef,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsEnvironment, vcsStatusRevalidation } from "~/state/vcs";
@@ -31,18 +31,19 @@ export interface GitTreeData {
   readonly headHash: string | null | undefined;
 }
 
-export function gitCommandErrorDetail(error: unknown): string {
+export function gitCommandErrorDetail(error: unknown, resolve: MessageResolver): string {
   if (typeof error === "object" && error !== null && "detail" in error) {
     const detail = (error as { readonly detail: unknown }).detail;
     if (typeof detail === "string" && detail.length > 0) return detail;
   }
-  return error instanceof Error ? error.message : m(msg("The Git command failed."));
+  return error instanceof Error ? error.message : resolve(msg("The Git command failed."));
 }
 
 const REFS_PAGE_LIMIT = 200;
 
 /** Loads the branch list and graph for one checkout, reloading as its status changes. */
 export function useGitTreeData(environmentId: EnvironmentId, cwd: string) {
+  const resolve = useMessages();
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const readCommitGraph = useAtomCommand(vcsEnvironment.readCommitGraph, { reportFailure: false });
   const [data, setData] = useState<GitTreeData | null>(null);
@@ -104,7 +105,7 @@ export function useGitTreeData(environmentId: EnvironmentId, cwd: string) {
     do {
       queued.current = false;
       await loadOnce().catch((cause: unknown) => {
-        if (!disposed.current) setError(gitCommandErrorDetail(cause));
+        if (!disposed.current) setError(gitCommandErrorDetail(cause, resolve));
       });
     } while (queued.current && !disposed.current);
     inFlight.current = false;
@@ -122,7 +123,7 @@ export function useGitTreeData(environmentId: EnvironmentId, cwd: string) {
     // A reload replaced the pages this one would extend.
     if (disposed.current || generation.current !== startedAt) return;
     if (result._tag === "Failure") {
-      setError(gitCommandErrorDetail(squashAtomCommandFailure(result)));
+      setError(gitCommandErrorDetail(squashAtomCommandFailure(result), resolve));
       return;
     }
     const previousLanes = data.pages.at(-1)?.layout.lanes ?? [];

@@ -1,7 +1,7 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { BrushCleaningIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -30,6 +30,7 @@ export function ThreadDetailsCleanRepoRow({
 
 function CleanRepoRow({ project }: { project: EnvironmentProject }) {
   const gt = useGT();
+  const resolve = useMessages();
   const { canCleanRepo, cleanRepo } = useCleanRepo(project);
   const [starting, setStarting] = useState(false);
   const start = async () => {
@@ -38,7 +39,7 @@ function CleanRepoRow({ project }: { project: EnvironmentProject }) {
       toastManager.add({
         type: "error",
         title: gt`Clean Repo failed`,
-        description: gitCommandErrorDetail(cause),
+        description: gitCommandErrorDetail(cause, resolve),
       }),
     );
     setStarting(false);
