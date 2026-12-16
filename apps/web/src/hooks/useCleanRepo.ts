@@ -6,10 +6,9 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { useEnvironmentSettings } from "~/hooks/useSettings";
-import { m } from "~/i18n/messages";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
 import { useEnvironmentProviders } from "~/state/environments";
@@ -27,6 +26,7 @@ export function failureOf(result: { readonly cause: Cause.Cause<unknown> }): unk
 
 /** Starts an agent thread in the project's main checkout that cleans up its repository. */
 export function useCleanRepo(project: EnvironmentProject) {
+  const resolve = useMessages();
   const { environmentId } = project;
   const navigate = useNavigate();
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
@@ -41,7 +41,7 @@ export function useCleanRepo(project: EnvironmentProject) {
       resolveProjectDefaultProviderModelSelection(providers, settings, project.id);
     if (modelSelection === null) {
       throw new Error(
-        m(msg("No model is available on this environment. Enable a provider first.")),
+        resolve(msg("No model is available on this environment. Enable a provider first.")),
       );
     }
     const threadId = newThreadId();
@@ -64,7 +64,7 @@ export function useCleanRepo(project: EnvironmentProject) {
           // No branch or worktree path launches in the project's main checkout.
           createThread: {
             projectId: project.id,
-            title: m(
+            title: resolve(
               msg({ context: "title of a thread that cleans up the repository" })`Clean repo`,
             ),
             modelSelection,

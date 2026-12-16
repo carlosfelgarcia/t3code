@@ -64,7 +64,7 @@ import type { DraftId } from "~/composerDraftStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { readLocalApi } from "~/localApi";
-import { m, type Unresolved } from "~/i18n/messages";
+import type { Unresolved } from "~/i18n/messages";
 import { newProjectId } from "~/lib/utils";
 import {
   type IssuesPanelSurface,
@@ -297,7 +297,9 @@ function IssueList({
           result._tag === "Failure"
             ? {
                 failure:
-                  failure instanceof Error ? failure.message : m(msg("The next page failed.")),
+                  failure instanceof Error
+                    ? failure.message
+                    : resolve(msg("The next page failed.")),
               }
             : result.value,
           cursors,
@@ -606,6 +608,7 @@ function useIssueRowMenu(
   composerDraftTarget: ScopedThreadRef | DraftId,
 ) {
   const gt = useGT();
+  const resolve = useMessages();
   const { start } = useStartIssueThread();
   const thread = useThreadShell(threadRef);
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
@@ -640,7 +643,7 @@ function useIssueRowMenu(
       case "start-thread":
         return start(row.environmentId, row);
       case "add-to-composer":
-        return addIssueToComposer(composerDraftTarget, row);
+        return addIssueToComposer(composerDraftTarget, row, resolve);
       case "link": {
         const input = { threadId: threadRef.threadId, ...key };
         const result = await (linked

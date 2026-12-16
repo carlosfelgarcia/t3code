@@ -1,5 +1,5 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { MessageSquarePlusIcon, TextCursorInputIcon } from "lucide-react";
 
 import type { DraftId } from "~/composerDraftStore";
@@ -19,6 +19,7 @@ export function IssueThreadActions({
   composerDraftTarget?: ScopedThreadRef | DraftId | undefined;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const { start, opening } = useStartIssueThread();
   return (
     <>
@@ -30,7 +31,7 @@ export function IssueThreadActions({
                 size="icon-xs"
                 variant="ghost"
                 aria-label={gt`Add to composer`}
-                onClick={() => addIssueToComposer(composerDraftTarget, issue)}
+                onClick={() => addIssueToComposer(composerDraftTarget, issue, resolve)}
               />
             }
           >

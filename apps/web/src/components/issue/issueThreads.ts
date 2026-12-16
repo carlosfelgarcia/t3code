@@ -7,12 +7,12 @@ import type {
   ThreadId,
   ThreadIssueLink,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 
 import type { DraftId } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { writeHandoffToComposer } from "../pullRequest/usePullRequestActions";
 import { toastManager } from "../ui/toast";
@@ -30,9 +30,13 @@ function issueThreadPrompt(issue: IssueThreadSubject): string {
   return `${tracker} issue ${issue.displayKey}: ${issue.title}\n${issue.url}`;
 }
 
-export function addIssueToComposer(target: ScopedThreadRef | DraftId, issue: IssueThreadSubject) {
+export function addIssueToComposer(
+  target: ScopedThreadRef | DraftId,
+  issue: IssueThreadSubject,
+  resolve: MessageResolver,
+) {
   writeHandoffToComposer(target, { prompt: issueThreadPrompt(issue) });
-  toastManager.add({ type: "success", title: m(msg("Added to the composer")) });
+  toastManager.add({ type: "success", title: resolve(msg("Added to the composer")) });
 }
 
 // A draft has no server thread to link yet, so the link waits for its first send.
@@ -46,6 +50,7 @@ export function takePendingIssueLink(threadId: ThreadId): PendingIssueLink | und
 
 /** Opens a draft in the issue's project with a reference to it, linked once the user sends it. */
 export function useStartIssueThread() {
+  const resolve = useMessages();
   const newThread = useNewThreadHandler();
   const [opening, setOpening] = useState(false);
   const start = async (environmentId: EnvironmentId, issue: IssueThreadSubject) => {
@@ -58,8 +63,8 @@ export function useStartIssueThread() {
     if (session === null) {
       toastManager.add({
         type: "error",
-        title: m(msg("Could not open a thread")),
-        description: m(msg("Try again from the project.")),
+        title: resolve(msg("Could not open a thread")),
+        description: resolve(msg("Try again from the project.")),
       });
       return;
     }
