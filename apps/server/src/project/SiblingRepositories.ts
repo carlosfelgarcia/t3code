@@ -46,9 +46,10 @@ const make = Effect.gen(function* () {
     return yield* Effect.forEach(
       repositories,
       (repository) =>
-        identities
-          .resolve(repository.path)
-          .pipe(Effect.map((repositoryIdentity) => ({ ...repository, repositoryIdentity }))),
+        identities.resolve(repository.path).pipe(
+          Effect.orElseSucceed(() => null),
+          Effect.map((repositoryIdentity) => ({ ...repository, repositoryIdentity })),
+        ),
       { concurrency: SCAN_CONCURRENCY },
     );
   });
