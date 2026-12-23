@@ -39,8 +39,42 @@ Tools that act as a running T3 thread (`delegate_task`, `create_threads`, `reque
 
 - Use `t3_thread_launch` + `t3_thread_wait` / `t3_thread_read` to run and follow work.
 - If a launch reply is lost, call `t3_thread_list` from the same session with the original `clientRequestId`, project and environment. Use `allProjects: true` for Scratch. An empty list can mean the launch is still in flight. Retrying `t3_thread_launch` can start work if the first request never arrived.
+- To hear about a finished thread without polling, set a [completion webhook](#completion-webhook).
 - Pass `projectId` or `threadId` explicitly (or `allProjects: true` on `t3_thread_list`).
 - **MCP Events (`io.modelcontextprotocol/events`)**: Bots can poll, stream, or subscribe via HTTPS webhooks (up to 1-hour leases; latest 1,000 milestones buffered in memory) for turn, approval, guest, PR watch, and workflow events. For local webhook testing, set `T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1` on the server.
+
+## Completion webhook
+
+T3 Code can POST to an address of yours when a thread an outside agent launched finishes, so a bot does not have to poll. Add the receiver's address and key to `<t3-home>/userdata/settings.json` on the server (`~/.t3/userdata/settings.json` by default):
+
+```json
+{
+  "completionWebhook": {
+    "url": "https://bot.example.com/hook",
+    "key": "the-receivers-key"
+  }
+}
+```
+
+T3 Code reads the file as soon as it's saved, moves the key to its secret store and leaves dots in its place. To turn the webhook off, clear `url` or `key`. The address must use `https://`, except for a receiver on the server machine itself.
+
+Then have the agent pass `notifyOnCompletion: true` to `t3_thread_launch`. A reply without `notifyOnCompletionWarning` means the webhook will be called. When the thread's first turn and the work it delegated end, T3 Code sends this once, with the header `Authorization: Bearer <key>`:
+
+```json
+{
+  "threadId": "…",
+  "projectId": "…",
+  "runId": "…",
+  "outcome": "completed",
+  "link": "https://app.t3.codes/threads/…",
+  "title": "Fix the login bug"
+}
+```
+
+- `outcome` is `completed`, `failed`, `interrupted`, `cancelled` or `rolled_back`.
+- Threads you start yourself, threads launched by another T3 Code thread, forks and subagents never call it.
+- A delivery that fails is retried twice, then only logged. Because a slow receiver can get the same notice twice, use `runId` to ignore repeats.
+- The notice is lost if the server restarts before the thread finishes, or if the thread takes more than 24 hours. After a restart, repeating the launch with the same `clientRequestId` follows the thread again.
 
 ## Host scripts (`t3 thread`)
 

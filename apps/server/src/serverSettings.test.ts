@@ -896,6 +896,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               config: { serverUrl: "http://127.0.0.1:4096", serverPassword: "legacy-password" },
             },
           },
+          completionWebhook: { url: "https://bot.test/hook", key: "typed-webhook-key" },
         }),
       );
       const saved = yield* service.getSettings;
@@ -910,10 +911,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "serverPassword",
         "legacy-password",
       );
+      assert.equal(saved.completionWebhook.key, "typed-webhook-key");
       const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
         secretReferences: true,
       });
-      for (const value of ["legacy-api-key", "legacy-password"]) {
+      for (const value of ["legacy-api-key", "legacy-password", "typed-webhook-key"]) {
         assert.notInclude(yield* fs.readFileString(config.settingsPath), value);
         assert.notInclude(JSON.stringify(client), value);
       }
@@ -1325,6 +1327,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           );
         }
       }
+
+      const hook = "https://bot.test/hook";
+      yield* service.updateSettings({ completionWebhook: { url: hook, key: "hook-fixture" } });
+      const same = yield* service.updateSettings({ completionWebhook: { url: hook } });
+      assert.deepEqual(same.completionWebhook, { url: hook, key: "hook-fixture" });
+      const moved = yield* service.updateSettings({
+        completionWebhook: { url: "https://elsewhere.test/hook", key: SECRET_REDACTED },
+      });
+      assert.equal(moved.completionWebhook.key, "");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 

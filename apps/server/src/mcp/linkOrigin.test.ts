@@ -194,6 +194,7 @@ const makeTestLayer = () => {
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(layerSeed),
     Layer.provide(layerLaunches),
+    Layer.provide(FetchHttpClient.layer),
     Layer.provideMerge(layerSupport),
   );
 };
