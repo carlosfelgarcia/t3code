@@ -64,6 +64,7 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
+import * as CompletionWebhook from "./CompletionWebhook.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
@@ -1685,7 +1686,7 @@ const layerHomeWidgetToolkit = Layer.unwrap(
 export const layerProjectRegistration = servedToolkitRegistration(
   ProjectToolkit,
   ProjectHandlers.layer,
-);
+).pipe(Layer.provide(CompletionWebhook.layer));
 
 // Reports may name any tool this server advertises, read when a report arrives.
 const layerFeedbackToolkit = servedToolkitRegistration(

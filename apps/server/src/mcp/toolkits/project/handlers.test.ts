@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   EnvironmentId,
   EventId,
   ProjectId,
@@ -25,6 +26,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
@@ -37,6 +39,7 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as CompletionWebhook from "../../CompletionWebhook.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -69,6 +72,12 @@ const clientLaunchHarness = (input: {
   readonly importThread?: ThreadImportService.ThreadImportService["Service"]["importThread"];
   /** Launches start a run that completes at once; gets the message that wakes the caller. */
   readonly notice?: Deferred.Deferred<OrchestrationV2ServerCommand>;
+  /** The saved completion webhook, and what answers its POSTs. */
+  readonly webhook?: {
+    readonly url: string;
+    readonly key: string;
+    readonly answer: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<Response>;
+  };
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -114,6 +123,9 @@ const clientLaunchHarness = (input: {
     },
     settings: {
       fallbackModelSelection: input.fallbackModel ?? null,
+      ...(input.webhook === undefined
+        ? {}
+        : { completionWebhook: { url: input.webhook.url, key: input.webhook.key } }),
       ...(input.defaultAutoPull === undefined ? {} : { defaultAutoPull: input.defaultAutoPull }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
@@ -289,8 +301,25 @@ const clientLaunchHarness = (input: {
           ),
         ).pipe(Layer.provide(layerSupport));
 
+  const layerWebhook = CompletionWebhook.layer.pipe(
+    Layer.provide(layerSupport),
+    Layer.provide(
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          input.webhook === undefined
+            ? Effect.die("No completion webhook is set.")
+            : Effect.map(input.webhook.answer(request), (response) =>
+                HttpClientResponse.fromWeb(request, response),
+              ),
+        ),
+      ),
+    ),
+  );
+
   const layerDependencies = Layer.mergeAll(
     layerSupport,
+    layerWebhook,
     ProviderRegistryMock.layer(input.providers ?? []),
     layerWrappedThreads,
     layerWrappedLaunch,
@@ -646,6 +675,115 @@ it.effect("notifyOnCompletion wakes a calling thread and warns an outside client
       });
     }),
   ),
+);
+
+it.effect(
+  "the completion webhook hears once about a launch an outside client asked to follow",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const posts: Array<{ readonly authorization: string | undefined; readonly body: unknown }> =
+          [];
+        const posted = yield* Deferred.make<void>();
+        const notice = yield* Deferred.make<OrchestrationV2ServerCommand>();
+        const url = "https://bot.example.com/hook";
+        const webhook = {
+          url,
+          key: "webhook-key",
+          answer: (request: HttpClientRequest.HttpClientRequest) =>
+            Effect.gen(function* () {
+              expect(request).toMatchObject({ method: "POST", url });
+              expect(request.headers["content-type"]).toContain("application/json");
+              const body: unknown = yield* Effect.promise(() =>
+                new Response(
+                  request.body._tag === "Uint8Array" ? request.body.body.slice() : null,
+                ).json(),
+              );
+              posts.push({ authorization: request.headers.authorization, body });
+              yield* Deferred.succeed(posted, undefined);
+              return new Response(null, { status: 204 });
+            }),
+        };
+        const launch = Effect.fn("test.launchFollowed")(function* (
+          harness: Partial<Parameters<typeof clientLaunchHarness>[0]>,
+          params: { readonly notifyOnCompletion?: boolean; readonly clientRequestId?: string },
+          times = 1,
+        ) {
+          const { projectId, modelSelection, call, built } = yield* clientLaunchHarness({
+            runtimeModeCeiling: "full-access",
+            launched: [],
+            notice,
+            webhook,
+            ...harness,
+          });
+          const input = { projectId, title: "Worker", message: "Go", modelSelection, ...params };
+          const results = yield* Effect.replicateEffect(call("t3_thread_launch", input), times);
+          return { result: results.at(-1)?.at(-1)?.result, projectId, modelSelection, built };
+        });
+        const follow = { notifyOnCompletion: true };
+
+        // None of these may post: a client that did not ask, a linked environment, a T3 thread, a
+        // thread started by the user, and an environment whose webhook is not fully set or not safe.
+        const quiet = yield* launch({}, {});
+        yield* launch({ linked: true }, follow);
+        yield* launch({ callerThread: liveThreadShell(ThreadId.make("thread:caller")) }, follow);
+        yield* ThreadLaunch.ThreadLaunchService.pipe(
+          Effect.flatMap((launches) =>
+            launches.launch({
+              commandId: CommandId.make("command:user"),
+              projectId: quiet.projectId,
+              title: "Mine",
+              modelSelection: quiet.modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              workspaceStrategy: { type: "root" },
+              initialMessage: {
+                messageId: MessageId.make("message:user"),
+                text: "Go",
+                attachments: [],
+              },
+              createdBy: "user",
+              creationSource: "web",
+            }),
+          ),
+          Effect.provideContext(quiet.built),
+        );
+        for (const unusable of [{ url: "" }, { key: "" }, { url: "http://bot.example.com/hook" }]) {
+          const { result } = yield* launch({ webhook: { ...webhook, ...unusable } }, follow);
+          expect(result).toHaveProperty("notifyOnCompletionWarning");
+        }
+
+        // A broken receiver costs only the notice.
+        const broken = { ...webhook, answer: () => Effect.die("The receiver is down.") };
+        expect((yield* launch({ webhook: broken }, follow)).result).toMatchObject({
+          runId: "run:launched",
+          status: "completed",
+        });
+
+        // A retry of the same launch follows the run again, and still posts once.
+        const { result, projectId } = yield* launch(
+          {},
+          { ...follow, clientRequestId: "launch-1" },
+          2,
+        );
+        expect(result).not.toHaveProperty("notifyOnCompletionWarning");
+        yield* Deferred.await(posted);
+        const { threadId, link } = result as { readonly threadId: string; readonly link: string };
+        expect(posts).toEqual([
+          {
+            authorization: "Bearer webhook-key",
+            body: {
+              threadId,
+              projectId,
+              runId: "run:launched",
+              outcome: "completed",
+              link,
+              title: "Worker",
+            },
+          },
+        ]);
+      }),
+    ),
 );
 
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>

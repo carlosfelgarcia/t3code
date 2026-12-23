@@ -51,6 +51,7 @@ import {
   refuseAgentModePick,
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
+import * as CompletionWebhook from "../../CompletionWebhook.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
@@ -234,6 +235,52 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
 
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
+interface LaunchedRun {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly runId: RunId;
+}
+
+/** How a launch's first run and the work it delegated ended; undefined when the wait ran out. */
+const awaitLaunchEnd = Effect.fn("mcp.awaitLaunchEnd")(function* (
+  launched: LaunchedRun,
+  environmentId?: EnvironmentId,
+) {
+  const { scope, threads } = yield* loadCaller();
+  const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  const wait = { threadId: launched.threadId, runId: launched.runId };
+  if (environmentId === undefined) {
+    const result = yield* threads.waitForThread({
+      ...wait,
+      projectId: launched.projectId,
+      timeoutMs: NOTICE_WAIT_MS,
+      untilDelegatedWorkSettled: true,
+    });
+    const run = result.timedOut ? undefined : (result.resultRun ?? result.run);
+    return run == null ? undefined : runOutcome(run);
+  }
+  if (Option.isNone(forwarding)) return undefined;
+  return yield* forwarding.value
+    .waitForThread(scope, environmentId, {
+      ...wait,
+      timeoutMs: 45_000,
+      untilDelegatedWorkSettled: true,
+    })
+    .pipe(
+      Effect.repeat({
+        while: (result) => result.timedOut,
+        schedule: Schedule.spaced("1 second"),
+      }),
+      Effect.timeoutOption(NOTICE_WAIT_MS),
+      Effect.map(
+        Option.match({
+          onNone: () => undefined,
+          onSome: (result) => result.resultRun?.status ?? result.status,
+        }),
+      ),
+    );
+});
+
 /**
  * For `notifyOnCompletion`: sends one message to the caller once the launch's first run and the
  * work it delegated end. Best effort and detached from the tool call: a restart, a lost link or
@@ -241,56 +288,15 @@ const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
  */
 const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
   function* (
-    launched: {
+    launched: LaunchedRun & {
       readonly callerId: ThreadId;
-      readonly threadId: ThreadId;
-      readonly projectId: ProjectId;
-      readonly runId: RunId;
       readonly link: string | undefined;
     },
     environmentId?: EnvironmentId,
   ) {
-    const { scope, threads } = yield* loadCaller();
-    const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
-    const wait = { threadId: launched.threadId, runId: launched.runId };
-    const status =
-      environmentId === undefined
-        ? yield* threads
-            .waitForThread({
-              ...wait,
-              projectId: launched.projectId,
-              timeoutMs: NOTICE_WAIT_MS,
-              untilDelegatedWorkSettled: true,
-            })
-            .pipe(
-              Effect.map((result) => {
-                const run = result.timedOut ? undefined : (result.resultRun ?? result.run);
-                return run == null ? undefined : runOutcome(run);
-              }),
-            )
-        : Option.isNone(forwarding)
-          ? undefined
-          : yield* forwarding.value
-              .waitForThread(scope, environmentId, {
-                ...wait,
-                timeoutMs: 45_000,
-                untilDelegatedWorkSettled: true,
-              })
-              .pipe(
-                Effect.repeat({
-                  while: (result) => result.timedOut,
-                  schedule: Schedule.spaced("1 second"),
-                }),
-                Effect.timeoutOption(NOTICE_WAIT_MS),
-                Effect.map(
-                  Option.match({
-                    onNone: () => undefined,
-                    onSome: (result) => result.resultRun?.status ?? result.status,
-                  }),
-                ),
-              );
+    const status = yield* awaitLaunchEnd(launched, environmentId);
     // An archived or deleted caller is not woken; loadCaller refuses a deleted one.
-    const { caller } = yield* loadCaller();
+    const { caller, threads } = yield* loadCaller();
     if (status === undefined || caller === undefined || caller.archivedAt !== null) return;
     const key = `${environmentId ?? "here"}:${launched.threadId}:${launched.runId}`;
     const where = environmentId === undefined ? "" : ` environmentId ${environmentId}`;
@@ -320,6 +326,30 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
       dispatchMode: { type: "queue_after_active" },
       createdBy: "agent",
       creationSource: "server",
+    });
+  },
+  (effect) => effect.pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
+);
+
+/**
+ * For `notifyOnCompletion` from an outside client, which has no thread to wake: posts to the
+ * completion webhook once the launch ends, as best effort as `notifyWhenLaunchEnds`.
+ */
+const postWhenLaunchEnds = Effect.fn("mcp.postWhenLaunchEnds")(
+  function* (
+    launched: LaunchedRun & { readonly link: string; readonly title: string },
+    environmentId?: EnvironmentId,
+  ) {
+    const outcome = yield* awaitLaunchEnd(launched, environmentId);
+    if (outcome === undefined || outcome === "idle") return;
+    const webhook = yield* CompletionWebhook.CompletionWebhook;
+    yield* webhook.send({
+      threadId: launched.threadId,
+      projectId: launched.projectId,
+      runId: launched.runId,
+      outcome,
+      link: launched.link,
+      title: launched.title,
     });
   },
   (effect) => effect.pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
@@ -725,6 +755,21 @@ const launchesThread = McpToolAccess.startsThreads(
           runId: run.id,
           link,
         });
+      // A linked environment knows whether a thread there asked, so it tells its own client.
+      const outsideClientAsked =
+        input.notifyOnCompletion === true && caller === undefined && scope.client?.linked !== true;
+      const posts =
+        outsideClientAsked &&
+        run !== undefined &&
+        (yield* (yield* CompletionWebhook.CompletionWebhook).enabled);
+      if (posts)
+        yield* postWhenLaunchEnds({
+          threadId: thread.id,
+          projectId: thread.projectId,
+          runId: run.id,
+          link,
+          title: thread.title,
+        });
       return {
         threadId: thread.id,
         link,
@@ -732,10 +777,7 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
-        // A linked environment knows whether a thread there asked, so it warns its own client.
-        ...(input.notifyOnCompletion === true &&
-        caller === undefined &&
-        scope.client?.linked !== true
+        ...(outsideClientAsked && !posts
           ? { notifyOnCompletionWarning: NOTIFY_ON_COMPLETION_WARNING }
           : {}),
       };
@@ -762,8 +804,17 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             },
             environmentId,
           );
-        if (input.notifyOnCompletion === true && caller === undefined)
-          return { ...launched, notifyOnCompletionWarning: NOTIFY_ON_COMPLETION_WARNING };
+        if (input.notifyOnCompletion === true && caller === undefined) {
+          const { runId } = launched;
+          if (
+            runId === null ||
+            scope.client?.linked === true ||
+            !(yield* (yield* CompletionWebhook.CompletionWebhook).enabled)
+          )
+            return { ...launched, notifyOnCompletionWarning: NOTIFY_ON_COMPLETION_WARNING };
+          yield* postWhenLaunchEnds({ ...launched, runId, title: input.title }, environmentId);
+          return launched;
+        }
         // A task or a workflow step there belongs to its run here, not to a group.
         if (
           caller === undefined ||
