@@ -1,7 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  OrchestratorMcpFailure,
+  PeerLinkThreadReadError,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -9,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import {
   HttpClient,
@@ -20,10 +29,16 @@ import {
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { runOutcome } from "../orchestration-v2/RestartBackgroundNote.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { subscribeOrchestrationV2Thread } from "../ws.ts";
 import * as CompletionWebhook from "./CompletionWebhook.ts";
 
 const key = "webhook-secret-key";
@@ -117,9 +132,85 @@ const story = Story.make({ name: "completion-webhook" });
 const bot = Thread.ref("bot");
 const fromBot = { createdBy: "agent", creationSource: "mcp" } as const;
 
+const box = EnvironmentId.make("environment-box");
+
+/** The link to `box`, whose threads are the story's, answered as its routes and tools answer. */
+const layerLinkToBox = (link: { up: boolean; drop: Deferred.Deferred<void>; toolsUp: boolean }) =>
+  Layer.effectContext(
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const projectOf = (threadId: ThreadId) =>
+        threads.getThreadShell(threadId).pipe(Effect.map((shell) => shell!.projectId));
+      const unreachable = () =>
+        new PeerLinkThreadReadError({ reason: "unreachable", label: "Box", message: "Asleep." });
+      const toolFailed = () =>
+        new OrchestratorMcpFailure({ code: "orchestration_error", message: "Asleep." });
+      return Context.make(PeerThreadRelay.PeerThreadRelay, {
+        subscribe: (input) =>
+          (link.up
+            ? Stream.unwrap(
+                subscribeOrchestrationV2Thread({
+                  threadId: input.threadId,
+                  acceptBoundedSnapshot: true,
+                  acceptCompactTurnItems: input.acceptCompactTurnItems === true,
+                  acceptDedupedBodies: input.acceptDedupedBodies === true,
+                  acceptTextDeltas: input.acceptTextDeltas === true,
+                  acceptCompactItemBodies: input.acceptCompactItemBodies === true,
+                }).pipe(
+                  Effect.provideService(ThreadManagement.ThreadManagementService, threads),
+                  Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, events),
+                ),
+              ).pipe(Stream.interruptWhen(Deferred.await(link.drop)), Stream.mapError(unreachable))
+            : Stream.empty
+          ).pipe(Stream.concat(Stream.fail(unreachable()))),
+        historyPage: () => Effect.die("unused"),
+        item: () => Effect.die("unused"),
+      }).pipe(
+        Context.add(PeerForwarding.PeerForwarding, {
+          call: () => Effect.die("unused"),
+          interruptThread: () => Effect.die("unused"),
+          links: () => Effect.die("unused"),
+          waitForThread: Effect.fn("test.waitForThread")(function* (_scope, _environmentId, input) {
+            if (!link.toolsUp) return yield* toolFailed();
+            const { run, resultRun, timedOut } = yield* threads.waitForThread({
+              ...input,
+              projectId: yield* projectOf(input.threadId),
+              timeoutMs: input.timeoutMs!,
+            });
+            return {
+              threadId: input.threadId,
+              runId: run!.id,
+              status: runOutcome(run!),
+              timedOut,
+              ...(resultRun && {
+                resultRun: { runId: resultRun.id, status: runOutcome(resultRun) },
+              }),
+            };
+          }, Effect.mapError(toolFailed)),
+          readThread: Effect.fn("test.readThread")(function* (_scope, _environmentId, input) {
+            const { thread, runs } = yield* threads.getThreadProjection(input.threadId);
+            return {
+              thread: { title: thread.title },
+              recentRuns: runs.map((run) => ({ ...run, runId: run.id })),
+            } as never;
+          }, Effect.mapError(toolFailed)),
+        }),
+      );
+    }),
+  );
+
+const where = [
+  { name: "here", environmentId: undefined },
+  { name: "in a linked environment", environmentId: box },
+];
+
 /** Steps that follow `bot` from its running first turn, and that take the next POST. */
-const followedBot = Effect.gen(function* () {
+const followedBot = Effect.fn("test.followedBot")(function* (
+  environmentId: EnvironmentId | undefined,
+) {
   const posts = yield* Queue.unbounded<unknown>();
+  const link = { up: true, drop: yield* Deferred.make<void>(), toolsUp: true };
   const layerHttp = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
@@ -140,7 +231,15 @@ const followedBot = Effect.gen(function* () {
   let server = yield* Scope.fork(servers);
   const layerWebhook = CompletionWebhook.layer.pipe(
     Layer.provide(layerHttp),
+    Layer.provide(environmentId === undefined ? Layer.empty : layerLinkToBox(link)),
     Layer.provide(Layer.succeedContext(config)),
+    Layer.provide(
+      Layer.succeed(ServerEnvironment.ServerEnvironment, {
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-laptop")),
+        getDescriptor: Effect.die("unused"),
+      }),
+    ),
+    Layer.provide(OrchestrationEventStore.layer),
     Layer.provide(ThreadManagement.layer),
     Layer.provide(CommandReceiptStore.layer),
     Layer.provide(
@@ -155,6 +254,27 @@ const followedBot = Effect.gen(function* () {
     Effect.orDie,
   );
   return {
+    streamDrops: Story.use(
+      "the linked thread's stream drops",
+      Effect.suspend(() => {
+        link.up = false;
+        return Deferred.succeed(link.drop, undefined);
+      }).pipe(Effect.asVoid),
+    ),
+    streamReturns: Story.use(
+      "the linked thread's stream can be opened again",
+      Effect.gen(function* () {
+        link.drop = yield* Deferred.make<void>();
+        link.up = true;
+      }),
+    ),
+    toolsAnswer: (answer: boolean) =>
+      Story.use(
+        `the linked environment's tools ${answer ? "answer" : "do not answer"}`,
+        Effect.sync(() => {
+          link.toolsUp = answer;
+        }),
+      ),
     stopServer: Story.use(
       "the webhook's server stops",
       Effect.suspend(() => Scope.close(server, Exit.void)),
@@ -173,6 +293,7 @@ const followedBot = Effect.gen(function* () {
         const webhook = Context.get(yield* start, CompletionWebhook.CompletionWebhook);
         yield* webhook.follow({
           threadId: bot,
+          environmentId,
           projectId: thread.projectId,
           runId: runs[0]!.id,
           link: notice.link,
@@ -199,120 +320,159 @@ const followedBot = Effect.gen(function* () {
   };
 });
 
-it.effect("posts once for each later turn of a followed thread, and for no other thread", () =>
-  Effect.gen(function* () {
-    const { follow, nextPostIsForRun } = yield* followedBot;
-    const mine = Thread.ref("mine");
-    yield* story(
-      Story.runningTurn(bot, "go"),
-      follow,
-      Story.emit(Provider.turnCompleted(bot)),
-      nextPostIsForRun(0),
+it.effect.each(where)(
+  "posts once for each later turn of a followed thread, and for no other thread: $name",
+  ({ environmentId }) =>
+    Effect.gen(function* () {
+      const { follow, nextPostIsForRun } = yield* followedBot(environmentId);
+      const mine = Thread.ref("mine");
+      yield* story(
+        Story.runningTurn(bot, "go"),
+        follow,
+        Story.emit(Provider.turnCompleted(bot)),
+        nextPostIsForRun(0),
 
-      Story.runningTurn(mine, "typed by the user"),
-      Story.emit(Provider.turnCompleted(mine)),
+        Story.runningTurn(mine, "typed by the user"),
+        Story.emit(Provider.turnCompleted(mine)),
 
-      Story.when(Thread.send(bot, "now fix it", fromBot)),
-      Story.turnStarts(bot, /now fix it$/),
-      Story.when(Thread.steer(bot, "and the tests", fromBot)),
-      Story.call(Provider.steerTurn, { threadId: bot }),
-      Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.steerUpdated(bot, { status: "completed" })),
-      Story.when(Thread.queue(bot, "then commit", fromBot)),
-      Story.emit(Provider.turnCompleted(bot)),
-      nextPostIsForRun(1),
-      Story.turnStarts(bot, /then commit$/),
-      Story.emit(Provider.turnCompleted(bot)),
-      nextPostIsForRun(2),
+        Story.when(Thread.send(bot, "now fix it", fromBot)),
+        Story.turnStarts(bot, /now fix it$/),
+        Story.when(Thread.steer(bot, "and the tests", fromBot)),
+        Story.call(Provider.steerTurn, { threadId: bot }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(bot, { status: "completed" })),
+        Story.when(Thread.queue(bot, "then commit", fromBot)),
+        Story.emit(Provider.turnCompleted(bot)),
+        nextPostIsForRun(1),
+        Story.turnStarts(bot, /then commit$/),
+        Story.emit(Provider.turnCompleted(bot)),
+        nextPostIsForRun(2),
 
-      Story.when(Thread.send(bot, "typed by the user")),
-      Story.turnStarts(bot, "typed by the user"),
-      Story.when(Thread.stop(bot)),
-      Story.turnInterrupts(bot),
-      nextPostIsForRun(3, "interrupted"),
-    );
-  }),
+        Story.when(Thread.send(bot, "typed by the user")),
+        Story.turnStarts(bot, "typed by the user"),
+        Story.when(Thread.stop(bot)),
+        Story.turnInterrupts(bot),
+        nextPostIsForRun(3, "interrupted"),
+      );
+    }),
 );
 
-it.effect("follows a thread across a restart, without repeating a notice", () =>
-  Effect.gen(function* () {
-    const { follow, nextPostIsForRun, startServer, stopServer } = yield* followedBot;
-    yield* story(
-      Story.runningTurn(bot, "go"),
-      follow,
-      Story.emit(Provider.turnCompleted(bot)),
-      nextPostIsForRun(0),
+it.effect.each(where)(
+  "follows a thread across a restart, without repeating a notice: $name",
+  ({ environmentId }) =>
+    Effect.gen(function* () {
+      const { follow, nextPostIsForRun, startServer, stopServer } =
+        yield* followedBot(environmentId);
+      yield* story(
+        Story.runningTurn(bot, "go"),
+        follow,
+        Story.emit(Provider.turnCompleted(bot)),
+        nextPostIsForRun(0),
 
-      Story.when(Thread.send(bot, "running at the restart", fromBot)),
-      Story.turnStarts(bot, /running at the restart$/),
-      stopServer,
-      Story.when(Thread.queue(bot, "created during the restart", fromBot)),
-      Story.emit(Provider.turnCompleted(bot)),
-      Story.turnStarts(bot, /created during the restart$/),
-      startServer,
-      nextPostIsForRun(1),
-      Story.emit(Provider.turnCompleted(bot)),
-      nextPostIsForRun(2),
+        Story.when(Thread.send(bot, "running at the restart", fromBot)),
+        Story.turnStarts(bot, /running at the restart$/),
+        stopServer,
+        Story.when(Thread.queue(bot, "created during the restart", fromBot)),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.turnStarts(bot, /created during the restart$/),
+        startServer,
+        nextPostIsForRun(1),
+        Story.emit(Provider.turnCompleted(bot)),
+        nextPostIsForRun(2),
 
-      stopServer,
-      startServer,
-      Story.when(Thread.send(bot, "sent to an idle thread", fromBot)),
-      Story.turnStarts(bot, /sent to an idle thread$/),
+        stopServer,
+        startServer,
+        Story.when(Thread.send(bot, "sent to an idle thread", fromBot)),
+        Story.turnStarts(bot, /sent to an idle thread$/),
 
-      // The cut turn's notice waits for the run that continues it, which sends none of its own.
-      stopServer,
-      Story.reconcile("startup", { abortInFlightCalls: true }),
-      startServer,
-      Story.turnStarts(bot, /^Continue where you left off/),
-      Story.emit(Provider.turnCompleted(bot)),
-      nextPostIsForRun(3),
-      Story.when(Thread.send(bot, "after it", fromBot)),
-      Story.turnStarts(bot, /after it$/),
-      Story.emit(Provider.turnCompleted(bot)),
-      nextPostIsForRun(5),
-    );
-  }),
+        // The cut turn's notice waits for the run that continues it, which sends none of its own.
+        stopServer,
+        Story.reconcile("startup", { abortInFlightCalls: true }),
+        startServer,
+        Story.turnStarts(bot, /^Continue where you left off/),
+        Story.emit(Provider.turnCompleted(bot)),
+        nextPostIsForRun(3),
+        Story.when(Thread.send(bot, "after it", fromBot)),
+        Story.turnStarts(bot, /after it$/),
+        Story.emit(Provider.turnCompleted(bot)),
+        nextPostIsForRun(5),
+      );
+    }),
 );
 
-it.effect("posts nothing for a steer, a wake another turn waits for, or T3 Code's own upkeep", () =>
+it.effect.each(where)(
+  "posts nothing for a steer, a wake another turn waits for, or T3 Code's own upkeep: $name",
+  ({ environmentId }) =>
+    Effect.gen(function* () {
+      const { follow, nextPostIsForRun } = yield* followedBot(environmentId);
+      const child = Thread.ref("child");
+      yield* story(
+        Story.runningTurn(bot, "go"),
+        follow,
+        // A queued message sent into the running turn cancels its own run.
+        Story.when(Thread.queue(bot, "and the docs", fromBot)),
+        Story.when(Thread.promoteQueued(bot)),
+        Story.call(Provider.steerTurn, { threadId: bot }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(bot, { status: "completed" })),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.runs(bot, ["completed", "cancelled"]),
+        nextPostIsForRun(0),
+
+        Story.when(Thread.send(bot, "delegate a review", fromBot)),
+        Story.turnStarts(bot, /delegate a review$/),
+        Story.when(Thread.delegate(bot, "review", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.emit(Provider.assistantMessage(child, "LGTM")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(bot, /LGTM/),
+        Story.emit(Provider.assistantMessage(bot, "Reviewed")),
+        Story.emit(Provider.turnCompleted(bot)),
+        nextPostIsForRun(2),
+
+        Story.when(Thread.send(bot, "/compact", { createdBy: "agent", creationSource: "server" })),
+        Story.call(Provider.compactThread, { threadId: bot }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(bot)),
+        Story.emit(Provider.turnCompleted(bot)),
+
+        Story.when(Thread.send(bot, "thanks", fromBot)),
+        Story.turnStarts(bot, /thanks$/),
+        Story.emit(Provider.turnCompleted(bot)),
+        nextPostIsForRun(5),
+      );
+    }),
+);
+
+it.effect("catches up with a linked environment that was out of reach", () =>
   Effect.gen(function* () {
-    const { follow, nextPostIsForRun } = yield* followedBot;
+    const { follow, nextPostIsForRun, streamDrops, streamReturns, toolsAnswer } =
+      yield* followedBot(box);
     const child = Thread.ref("child");
     yield* story(
       Story.runningTurn(bot, "go"),
       follow,
-      // A queued message sent into the running turn cancels its own run.
-      Story.when(Thread.queue(bot, "and the docs", fromBot)),
-      Story.when(Thread.promoteQueued(bot)),
-      Story.call(Provider.steerTurn, { threadId: bot }),
-      Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.steerUpdated(bot, { status: "completed" })),
-      Story.emit(Provider.turnCompleted(bot)),
-      Story.runs(bot, ["completed", "cancelled"]),
-      nextPostIsForRun(0),
-
-      Story.when(Thread.send(bot, "delegate a review", fromBot)),
-      Story.turnStarts(bot, /delegate a review$/),
       Story.when(Thread.delegate(bot, "review", { as: child, completionWake: "always" })),
       Story.turnStarts(child),
+      // The turn ends before the stream tells about the wake it waited for.
+      streamDrops,
       Story.emit(Provider.turnCompleted(bot)),
       Story.emit(Provider.assistantMessage(child, "LGTM")),
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(bot, /LGTM/),
       Story.emit(Provider.assistantMessage(bot, "Reviewed")),
       Story.emit(Provider.turnCompleted(bot)),
+      nextPostIsForRun(0),
+      streamReturns,
+      Story.advance("10 seconds"),
+      toolsAnswer(false),
+      Story.when(Thread.send(bot, "sent while the tools are down", fromBot)),
+      Story.turnStarts(bot, /sent while the tools are down$/),
+      Story.emit(Provider.turnCompleted(bot)),
+      toolsAnswer(true),
+      Story.advance("1 minute"),
       nextPostIsForRun(2),
-
-      Story.when(Thread.send(bot, "/compact", { createdBy: "agent", creationSource: "server" })),
-      Story.call(Provider.compactThread, { threadId: bot }),
-      Story.succeed(Provider.compactThread),
-      Story.emit(Provider.turnRunning(bot)),
-      Story.emit(Provider.turnCompleted(bot)),
-
-      Story.when(Thread.send(bot, "thanks", fromBot)),
-      Story.turnStarts(bot, /thanks$/),
-      Story.emit(Provider.turnCompleted(bot)),
-      nextPostIsForRun(5),
     );
   }),
 );

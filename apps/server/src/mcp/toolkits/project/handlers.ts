@@ -329,31 +329,6 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
   (effect) => effect.pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
 );
 
-/**
- * For `notifyOnCompletion` from an outside client, which has no thread to wake: posts to the
- * completion webhook once a launch in a linked environment ends, as best effort as
- * `notifyWhenLaunchEnds`. Later turns there send no events here, so only the first one posts.
- */
-const postWhenLinkedLaunchEnds = Effect.fn("mcp.postWhenLinkedLaunchEnds")(
-  function* (
-    launched: LaunchedRun & { readonly link: string; readonly title: string },
-    environmentId: EnvironmentId,
-  ) {
-    const outcome = yield* awaitLaunchEnd(launched, environmentId);
-    if (outcome === undefined || outcome === "idle") return;
-    const webhook = yield* CompletionWebhook.CompletionWebhook;
-    yield* webhook.send({
-      threadId: launched.threadId,
-      projectId: launched.projectId,
-      runId: launched.runId,
-      outcome,
-      link: launched.link,
-      title: launched.title,
-    });
-  },
-  (effect) => effect.pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
-);
-
 const NOTIFY_ON_COMPLETION_WARNING =
   "notifyOnCompletion only wakes a calling T3 Code thread. Outside MCP clients are not notified when this thread finishes; poll t3_thread_wait or t3_thread_read instead.";
 
@@ -802,17 +777,18 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             environmentId,
           );
         if (input.notifyOnCompletion === true && caller === undefined) {
-          const { runId } = launched;
-          if (
-            runId === null ||
-            scope.client?.linked === true ||
-            !(yield* (yield* CompletionWebhook.CompletionWebhook).enabled)
-          )
+          const { threadId, projectId, runId, link } = launched;
+          const webhook = yield* CompletionWebhook.CompletionWebhook;
+          if (runId === null || scope.client?.linked === true || !(yield* webhook.enabled))
             return { ...launched, notifyOnCompletionWarning: NOTIFY_ON_COMPLETION_WARNING };
-          yield* postWhenLinkedLaunchEnds(
-            { ...launched, runId, title: input.title },
+          yield* webhook.follow({
+            threadId,
             environmentId,
-          );
+            projectId,
+            runId,
+            link,
+            title: input.title,
+          });
           return launched;
         }
         // A task or a workflow step there belongs to its run here, not to a group.

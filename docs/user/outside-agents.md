@@ -78,7 +78,7 @@ Then have the agent pass `notifyOnCompletion: true` to `t3_thread_launch`. A rep
 - A delivery that fails is retried twice, then only logged. Because a slow receiver can get the same notice twice, use `runId` to ignore repeats.
 - A notice is lost if the turn takes more than 24 hours.
 - Server restarts and updates don't lose notices: T3 Code keeps following the thread until you delete it, and a turn the restart cut off sends its notice once it ends.
-- A thread launched in a [linked environment](./remote-access.md#link-another-environment) sends a notice only for its first turn, and none if this server restarts before that turn ends.
+- This also works for a thread launched in a [linked environment](./remote-access.md#link-another-environment). While that machine is asleep or out of reach, notices wait until it is back. After a long gap, you get notices only for the thread's most recent turns (about 10). If it runs an older T3 Code version that doesn't share its threads over a link, only the first turn sends a notice. Removing the link stops the notices.
 
 ## Host scripts (`t3 thread`)
 

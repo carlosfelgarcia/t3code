@@ -1,7 +1,14 @@
 import {
+  EnvironmentId,
   idleCompactionOf,
+  type MessageId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Notification,
   type OrchestrationV2Run,
   type OrchestrationV2RunStatus,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestratorMcpFailure,
+  type PeerLinkThreadReadError,
   ProjectId,
   RunId,
   ThreadId,
@@ -12,6 +19,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -21,7 +29,11 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { cancelledBeforeStart, runOutcome } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
+import { FollowRetrySchedule } from "../peer/RemoteDelegation.ts";
 import { forkParked, withoutParentSpan } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -29,6 +41,8 @@ const ATTEMPT_TIMEOUT = "10 seconds";
 const RETRIES = 2;
 /** How long a turn and the work it delegated may take before its notice is dropped. */
 export const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
+/** Outlasts the longest pause before a dropped link is tried again. */
+const CATCH_UP_SECONDS = 6 * 60;
 
 /** Never log `cause`: the client's own error holds the request, and so the key. */
 class CompletionWebhookDeliveryError extends Schema.TaggedError<CompletionWebhookDeliveryError>()(
@@ -66,13 +80,17 @@ export interface CompletionNotice {
   readonly title: string;
 }
 
-type LaunchedTurn = Omit<CompletionNotice, "outcome">;
+interface LaunchedTurn extends Omit<CompletionNotice, "outcome"> {
+  /** The linked environment the thread is on; absent for a thread here. */
+  readonly environmentId?: EnvironmentId | undefined;
+}
 
 // A file, not a table: this fork takes its migration ids from upstream, and a clash skips one.
 const FollowedThreads = Schema.fromJsonString(
   Schema.Array(
     Schema.Struct({
       threadId: ThreadId,
+      environmentId: Schema.optional(EnvironmentId),
       projectId: ProjectId,
       launchedRunId: RunId,
       launchedTitle: Schema.String,
@@ -86,15 +104,26 @@ const decodeFollowed = Schema.decodeUnknownEffect(FollowedThreads);
 const encodeFollowed = Schema.encodeEffect(FollowedThreads);
 
 interface FollowedThread {
+  readonly threadId: ThreadId;
+  readonly environmentId?: EnvironmentId | undefined;
   readonly projectId: ProjectId;
   readonly launchedRunId: RunId;
   readonly launchedTitle: string;
   readonly link: string;
-  /** The thread's stored events up to here have been read. */
+  /** How far its runs were read: a stored event's sequence here, a run's ordinal over a link. */
   sequence: number;
   /** For each run of an unfinished turn, the turn whose notice speaks for it. */
   readonly turnOf: Map<RunId, RunId>;
 }
+
+const followKey = ({ environmentId, threadId }: Pick<LaunchedTurn, "environmentId" | "threadId">) =>
+  environmentId === undefined ? threadId : `${environmentId} ${threadId}`;
+
+/** The other machine asleep, restarting or out of reach; any other answer is final. */
+const isLinkDown = (error: OrchestratorMcpFailure) => error.code === "orchestration_error";
+
+const isThreadGone = ({ reason }: PeerLinkThreadReadError) =>
+  reason === "thread_not_found" || reason === "unknown_link";
 
 /** Tells an outside MCP client, which has no thread to wake, that a turn of its thread ended. */
 export class CompletionWebhook extends Context.Service<
@@ -120,6 +149,10 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { stateDir } = yield* ServerConfig.ServerConfig;
+  const environment = yield* ServerEnvironment.ServerEnvironment;
+  const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  const relay = yield* Effect.serviceOption(PeerThreadRelay.PeerThreadRelay);
+  const followRetry = yield* FollowRetrySchedule;
   const sent = new Set<string>();
   const changing = yield* Semaphore.make(1);
   const statePath = path.join(stateDir, "completion-webhook-threads.json");
@@ -127,8 +160,7 @@ const make = Effect.gen(function* () {
     Effect.flatMap(decodeFollowed),
     Effect.map((threads) =>
       threads.map(
-        ({ threadId, turnOf, ...thread }) =>
-          [threadId, { ...thread, turnOf: new Map(turnOf) }] as const,
+        (thread) => [followKey(thread), { ...thread, turnOf: new Map(thread.turnOf) }] as const,
       ),
     ),
     Effect.catchIf(
@@ -141,7 +173,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.as([])),
     ),
   );
-  const followed = new Map<ThreadId, FollowedThread>(saved);
+  const followed = new Map<string, FollowedThread>(saved);
 
   const target = Effect.gen(function* () {
     const { url: saved, key } = (yield* settings.getSettings).completionWebhook;
@@ -209,11 +241,7 @@ const make = Effect.gen(function* () {
 
   const save = Effect.suspend(() =>
     encodeFollowed(
-      [...followed].map(([threadId, thread]) => ({
-        ...thread,
-        threadId,
-        turnOf: [...thread.turnOf],
-      })),
+      [...followed.values()].map((thread) => ({ ...thread, turnOf: [...thread.turnOf] })),
     ),
   ).pipe(
     Effect.flatMap((contents) => writeFileStringAtomically({ filePath: statePath, contents })),
@@ -224,9 +252,8 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const awaitTurn = Effect.fn("CompletionWebhook.awaitTurn")(function* (
-    threadId: ThreadId,
-    { projectId, launchedRunId, launchedTitle, link }: FollowedThread,
+  const awaitTurnHere = Effect.fn("CompletionWebhook.awaitTurnHere")(function* (
+    { threadId, projectId, launchedRunId, launchedTitle, link }: FollowedThread,
     runId: RunId,
   ) {
     const result = yield* threads.waitForThread({
@@ -249,43 +276,97 @@ const make = Effect.gen(function* () {
     yield* send({ ...notice, title: thread.title });
   });
 
-  /** A server that stops meanwhile leaves the turn saved, so the next one waits for it again. */
-  const startAwaiting = (threadId: ThreadId, thread: FollowedThread, turn: RunId) =>
-    awaitTurn(threadId, thread, turn).pipe(
-      Effect.ignoreCause({ log: true }),
-      Effect.andThen(
-        Effect.suspend(() => {
-          for (const [run, owner] of thread.turnOf) if (owner === turn) thread.turnOf.delete(run);
-          return save;
-        }).pipe(changing.withPermit),
-      ),
-      withoutParentSpan,
-      Effect.forkIn(scope),
+  /** As `awaitTurnHere`, asking the linked environment again for as long as it is out of reach. */
+  const awaitTurnThere = Effect.fn("CompletionWebhook.awaitTurnThere")(function* (
+    thread: FollowedThread,
+    environmentId: EnvironmentId,
+    runId: RunId,
+  ) {
+    if (Option.isNone(forwarding)) return;
+    const { threadId, projectId, launchedRunId, launchedTitle, link } = thread;
+    const scope = {
+      environmentId: yield* environment.getEnvironmentId,
+      requestNamespace: "completion-webhook",
+      thread: undefined,
+      client: undefined,
+      capabilities: new Set(["orchestration"] as const),
+      issuedAt: 0,
+    };
+    const waited = yield* forwarding.value
+      .waitForThread(scope, environmentId, {
+        threadId,
+        runId,
+        timeoutMs: NOTICE_WAIT_MS,
+        untilDelegatedWorkSettled: true,
+      })
+      .pipe(
+        Effect.retry({ schedule: followRetry, while: isLinkDown }),
+        Effect.repeat({
+          while: ({ timedOut }) => timedOut,
+          schedule: Schedule.spaced("1 second"),
+        }),
+        Effect.timeoutOption(NOTICE_WAIT_MS),
+      );
+    if (Option.isNone(waited)) return;
+    const result = waited.value.resultRun ?? { runId, status: waited.value.status };
+    if (result.status === "idle") return;
+    const notice = { threadId, projectId, runId, outcome: result.status, link };
+    if (runId === launchedRunId) yield* send({ ...notice, title: launchedTitle });
+    const read = yield* forwarding.value
+      .readThread(scope, environmentId, { threadId, limit: 1, runLimit: 50 })
+      .pipe(Effect.retry({ schedule: followRetry, while: isLinkDown }));
+    const runOf = (id: RunId) => read.recentRuns.find((run) => run.runId === id);
+    const own = runOf(runId);
+    if (runId !== launchedRunId && !(own?.status === "cancelled" && own.startedAt === null))
+      yield* send({ ...notice, title: read.thread.title });
+    // The turn's last wake may not have come over the stream yet, and must find its turn here.
+    const lastOrdinal = runOf(result.runId)?.ordinal ?? 0;
+    yield* Effect.sync(() => thread.sequence >= lastOrdinal).pipe(
+      Effect.repeat({
+        until: (caughtUp) => caughtUp,
+        schedule: Schedule.spaced("1 second"),
+        times: CATCH_UP_SECONDS,
+      }),
     );
+  });
+
+  /** A server that stops meanwhile leaves the turn saved, so the next one waits for it again. */
+  const startAwaiting = Effect.fn("CompletionWebhook.startAwaiting")(
+    function* (thread: FollowedThread, turn: RunId) {
+      const { environmentId } = thread;
+      if (environmentId === undefined)
+        yield* awaitTurnHere(thread, turn).pipe(Effect.ignoreCause({ log: true }));
+      else
+        yield* awaitTurnThere(thread, environmentId, turn).pipe(Effect.ignoreCause({ log: true }));
+      yield* Effect.suspend(() => {
+        for (const [run, owner] of thread.turnOf) if (owner === turn) thread.turnOf.delete(run);
+        return save;
+      }).pipe(changing.withPermit);
+    },
+    withoutParentSpan,
+    Effect.forkIn(scope),
+  );
 
   const onRunCreated = Effect.fn("CompletionWebhook.onRunCreated")(function* (
-    threadId: ThreadId,
     thread: FollowedThread,
     run: OrchestrationV2Run,
+    message: OrchestrationV2ConversationMessage | undefined,
+    notification: OrchestrationV2Notification | undefined = message?.notification,
   ) {
-    const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
-      messageIds: [run.userMessageId],
-    });
-    const message = messages.find(({ id }) => id === run.userMessageId);
     // T3 Code's own upkeep, which nobody asked for.
     if (message !== undefined && idleCompactionOf(message) !== undefined) return;
     // A wake or a continuation belongs to the turn that caused it, while that turn is waited on.
     const causes = [
       run.restartContinuationOfRunId,
       message?.delegatedCompletion?.parentRunId,
-      message?.notification?.sourceRunId,
+      notification?.sourceRunId,
     ].filter((cause) => cause !== undefined);
     const turn =
-      causes.length === 0 && message?.notification !== undefined
+      causes.length === 0 && notification !== undefined
         ? thread.turnOf.values().next().value
         : causes.map((cause) => thread.turnOf.get(cause)).find((owner) => owner !== undefined);
     thread.turnOf.set(run.id, turn ?? run.id);
-    if (turn === undefined) yield* startAwaiting(threadId, thread, run.id);
+    if (turn === undefined) yield* startAwaiting(thread, run.id);
   });
 
   /** Reads the thread's new runs from its stored events, so none is missed while nothing listened. */
@@ -304,9 +385,16 @@ const make = Effect.gen(function* () {
         .pipe(
           Stream.tap(({ event }) =>
             event.type === "run.created"
-              ? onRunCreated(threadId, thread, event.payload).pipe(
-                  Effect.ignoreCause({ log: true }),
-                )
+              ? threads
+                  .getThreadRecords(threadId, ["messages"], {
+                    messageIds: [event.payload.userMessageId],
+                  })
+                  .pipe(
+                    Effect.flatMap(({ messages }) =>
+                      onRunCreated(thread, event.payload, messages[0]),
+                    ),
+                    Effect.ignoreCause({ log: true }),
+                  )
               : Effect.void,
           ),
           Stream.runCount,
@@ -318,10 +406,81 @@ const make = Effect.gen(function* () {
     changing.withPermit,
   );
 
-  const forget = (threadId: ThreadId) =>
-    Effect.suspend(() => (followed.delete(threadId) ? save : Effect.void)).pipe(
-      changing.withPermit,
+  const forget = (key: string) =>
+    Effect.suspend(() => (followed.delete(key) ? save : Effect.void)).pipe(changing.withPermit);
+
+  /**
+   * Reads a linked thread's new runs from its live stream. Each connection starts with a snapshot
+   * of the thread's latest turns, which holds the runs created while the link was down.
+   */
+  const followThere = Effect.fn("CompletionWebhook.followThere")(function* (
+    thread: FollowedThread,
+    environmentId: EnvironmentId,
+  ) {
+    if (Option.isNone(relay)) return;
+    const { subscribe } = relay.value;
+    let snapshotHash: string | null = null;
+    // A run's message follows it in the stream, and tells whose turn the run belongs to.
+    const withoutMessage = new Map<MessageId, OrchestrationV2Run>();
+    const readRun = Effect.fn("CompletionWebhook.readLinkedRun")(function* (
+      run: OrchestrationV2Run,
+      message: OrchestrationV2ConversationMessage | undefined,
+      notification?: OrchestrationV2Notification,
+    ) {
+      if (run.ordinal <= thread.sequence) return;
+      if (run.id !== thread.launchedRunId) yield* onRunCreated(thread, run, message, notification);
+      thread.sequence = run.ordinal;
+      yield* save;
+    }, changing.withPermit);
+    // Untraced: it sees every piece of text the thread streams.
+    const readItem = Effect.fnUntraced(function* (item: OrchestrationV2ThreadStreamItem) {
+      if (item.kind === "snapshot") {
+        const { runs, messages, visibleTurnItems } = item.projection;
+        // A wake that already ended comes without its message, but with its entry in the thread.
+        const wakes = new Map(
+          visibleTurnItems.flatMap(({ item }) =>
+            item.type === "notification" ? [[item.runId, item] as const] : [],
+          ),
+        );
+        snapshotHash = item.snapshotHash ?? null;
+        withoutMessage.clear();
+        for (const run of runs.toSorted((a, b) => a.ordinal - b.ordinal))
+          yield* readRun(
+            run,
+            messages.find(({ id }) => id === run.userMessageId),
+            wakes.get(run.id),
+          );
+      } else if (item.kind === "event" && item.event.type === "run.created") {
+        withoutMessage.set(item.event.payload.userMessageId, item.event.payload);
+      } else if (item.kind === "event" && item.event.type === "message.updated") {
+        const message = item.event.payload;
+        const run = withoutMessage.get(message.id);
+        withoutMessage.delete(message.id);
+        if (run !== undefined) yield* readRun(run, message);
+      }
+    });
+    yield* Stream.suspend(() =>
+      subscribe({
+        environmentId,
+        threadId: thread.threadId,
+        ifSnapshotMatches: snapshotHash,
+        acceptCompactTurnItems: true,
+        acceptDedupedBodies: true,
+        acceptTextDeltas: true,
+        acceptCompactItemBodies: true,
+      }),
+    ).pipe(
+      Stream.retry(($) => $(followRetry).pipe(Schedule.while(({ input }) => !isThreadGone(input)))),
+      Stream.takeUntil((item) => item.kind === "event" && item.event.type === "thread.deleted"),
+      Stream.runForEach(readItem),
+      // Reached once the thread was deleted there or the link removed here.
+      Effect.catchIf(isThreadGone, () => Effect.void),
+      Effect.andThen(forget(followKey(thread))),
+      Effect.ignoreCause({ log: true }),
+      withoutParentSpan,
+      Effect.forkIn(scope),
     );
+  });
 
   yield* forkParked(
     Effect.gen(function* () {
@@ -332,18 +491,22 @@ const make = Effect.gen(function* () {
             ? forget(event.threadId)
             : Effect.void,
       ).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope, { startImmediately: true }));
-      for (const [threadId, thread] of saved) {
-        for (const turn of new Set(thread.turnOf.values()))
-          yield* startAwaiting(threadId, thread, turn);
-        yield* catchUp(threadId);
+      for (const [, thread] of saved) {
+        for (const turn of new Set(thread.turnOf.values())) yield* startAwaiting(thread, turn);
+        yield* thread.environmentId === undefined
+          ? catchUp(thread.threadId)
+          : followThere(thread, thread.environmentId);
       }
     }),
   );
 
   const follow = Effect.fn("CompletionWebhook.follow")(
-    function* ({ threadId, projectId, runId, link, title }: LaunchedTurn) {
-      const sequence = yield* threads.getThreadEventSequence(threadId);
+    function* ({ threadId, environmentId, projectId, runId, link, title }: LaunchedTurn) {
+      const sequence =
+        environmentId === undefined ? yield* threads.getThreadEventSequence(threadId) : 0;
       const thread: FollowedThread = {
+        threadId,
+        environmentId,
         projectId,
         launchedRunId: runId,
         launchedTitle: title,
@@ -351,11 +514,12 @@ const make = Effect.gen(function* () {
         sequence,
         turnOf: new Map([[runId, runId]]),
       };
-      if (followed.has(threadId)) return;
-      followed.set(threadId, thread);
+      const key = followKey(thread);
+      if (followed.has(key)) return;
+      followed.set(key, thread);
       yield* save.pipe(changing.withPermit);
-      yield* startAwaiting(threadId, thread, runId);
-      yield* catchUp(threadId);
+      yield* startAwaiting(thread, runId);
+      yield* environmentId === undefined ? catchUp(threadId) : followThere(thread, environmentId);
     },
     Effect.ignoreCause({ log: true }),
   );
