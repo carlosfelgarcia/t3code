@@ -45,7 +45,7 @@ Tools that act as a running T3 thread (`delegate_task`, `create_threads`, `reque
 
 ## Completion webhook
 
-T3 Code can POST to an address of yours when a thread an outside agent launched finishes, so a bot does not have to poll. Add the receiver's address and key to `<t3-home>/userdata/settings.json` on the server (`~/.t3/userdata/settings.json` by default):
+T3 Code can POST to an address of yours each time a thread an outside agent launched finishes a turn, so a bot does not have to poll. Add the receiver's address and key to `<t3-home>/userdata/settings.json` on the server (`~/.t3/userdata/settings.json` by default):
 
 ```json
 {
@@ -58,7 +58,7 @@ T3 Code can POST to an address of yours when a thread an outside agent launched 
 
 T3 Code reads the file as soon as it's saved, moves the key to its secret store and leaves dots in its place. To turn the webhook off, clear `url` or `key`. The address must use `https://`, except for a receiver on the server machine itself.
 
-Then have the agent pass `notifyOnCompletion: true` to `t3_thread_launch`. A reply without `notifyOnCompletionWarning` means the webhook will be called. When the thread's first turn and the work it delegated end, T3 Code sends this once, with the header `Authorization: Bearer <key>`:
+Then have the agent pass `notifyOnCompletion: true` to `t3_thread_launch`. A reply without `notifyOnCompletionWarning` means the webhook will be called. When a turn of that thread and the work it delegated end, T3 Code sends this once, with the header `Authorization: Bearer <key>`:
 
 ```json
 {
@@ -71,10 +71,14 @@ Then have the agent pass `notifyOnCompletion: true` to `t3_thread_launch`. A rep
 }
 ```
 
+- The first turn and every later one each send their own notice, with their own `runId`. That includes a turn you start by typing in the thread yourself, or one a scheduled task or a pull request watch starts. The agent passes nothing extra to `t3_thread_send`.
+- A message that steers the running turn sends no notice of its own; that turn's notice covers it. A queued message sends one when it runs as its own turn.
 - `outcome` is `completed`, `failed`, `interrupted`, `cancelled` or `rolled_back`.
 - Threads you start yourself, threads launched by another T3 Code thread, forks and subagents never call it.
 - A delivery that fails is retried twice, then only logged. Because a slow receiver can get the same notice twice, use `runId` to ignore repeats.
-- The notice is lost if the server restarts before the thread finishes, or if the thread takes more than 24 hours. After a restart, repeating the launch with the same `clientRequestId` follows the thread again.
+- A notice is lost if the turn takes more than 24 hours.
+- Server restarts and updates don't lose notices: T3 Code keeps following the thread until you delete it, and a turn the restart cut off sends its notice once it ends.
+- This also works for a thread launched in a [linked environment](./remote-access.md#link-another-environment). While that machine is asleep or out of reach, notices wait until it is back. After a long gap, you get notices only for the thread's most recent turns (about 10). If it runs an older T3 Code version that doesn't share its threads over a link, only the first turn sends a notice. Removing the link stops the notices.
 
 ## Host scripts (`t3 thread`)
 

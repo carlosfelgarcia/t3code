@@ -410,6 +410,10 @@ const run = Effect.fn("Story.run")(function* (
         }
         return;
       }
+      case "Use": {
+        yield* step.effect.pipe(Effect.provideContext(runtime));
+        return yield* settle;
+      }
       case "ResumeQueuedRuns": {
         yield* orchestrator.resumeQueuedRuns.pipe(
           Effect.mapError((cause) => new StepFailed({ message: cause.message })),

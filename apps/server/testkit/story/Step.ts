@@ -9,8 +9,11 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type * as Scope from "effect/Scope";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 import type * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
+import type * as ProviderSessionManager from "../../src/orchestration-v2/ProviderSessionManager.ts";
 import type { CallMatcher, CallOutcome, Calls } from "./Calls.ts";
 import { summarize } from "./Match.ts";
 import { type ProviderEventBuilder, ProviderEvents } from "./ProviderEvents.ts";
@@ -28,6 +31,13 @@ import { type CommandBuilder, Thread } from "./ThreadCommands.ts";
 export type RunStatusSpec = OrchestrationV2Run["status"] | `${OrchestrationV2Run["status"]}:held`;
 
 export type RejectionTag = Orchestrator.OrchestratorV2Error["_tag"];
+
+/** The story's own server, for a step that runs another service against it. */
+export type StoryServices =
+  | Orchestrator.OrchestratorV2
+  | ProviderSessionManager.ProviderSessionManagerV2
+  | SqlClient.SqlClient
+  | Scope.Scope;
 
 export type Step =
   | { readonly _tag: "When"; readonly commands: ReadonlyArray<CommandBuilder> }
@@ -65,6 +75,11 @@ export type Step =
       readonly _tag: "BrowserFocus";
       readonly threadId: ThreadId;
       readonly expected: boolean;
+    }
+  | {
+      readonly _tag: "Use";
+      readonly label: string;
+      readonly effect: Effect.Effect<void, never, StoryServices>;
     }
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
@@ -159,6 +174,12 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
   _tag: "BrowserFocus",
   threadId,
   expected,
+});
+
+export const use = (label: string, effect: Effect.Effect<void, never, StoryServices>): Step => ({
+  _tag: "Use",
+  label,
+  effect,
 });
 
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
