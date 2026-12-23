@@ -9,12 +9,17 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  MessageId,
   ThreadId,
   type ModelSelection,
+  type OrchestrationV2Run,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -62,6 +67,8 @@ const clientLaunchHarness = (input: {
   readonly isScratchProject?: (projectId: ProjectId) => boolean;
   readonly onDeleteProject?: (projectId: ProjectId) => void;
   readonly importThread?: ThreadImportService.ThreadImportService["Service"]["importThread"];
+  /** Launches start a run that completes at once; gets the message that wakes the caller. */
+  readonly notice?: Deferred.Deferred<OrchestrationV2ServerCommand>;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -70,6 +77,30 @@ const clientLaunchHarness = (input: {
   };
   const projectDefaultModel = input.overrideModel === undefined ? modelSelection : null;
   const workspaceRoot = input.workspaceRoot ?? "/projects/client-target";
+
+  const completedRun = (
+    threadId: ThreadId,
+    userMessageId: OrchestrationV2Run["userMessageId"],
+  ): OrchestrationV2Run => {
+    const at = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    return {
+      id: RunId.make("run:launched"),
+      threadId,
+      ordinal: 1,
+      providerInstanceId: modelSelection.instanceId,
+      modelSelection,
+      providerThreadId: null,
+      userMessageId,
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed",
+      requestedAt: at,
+      startedAt: at,
+      completedAt: at,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+  };
 
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-client-launch-",
@@ -133,6 +164,20 @@ const clientLaunchHarness = (input: {
     Effect.map(ThreadManagement.ThreadManagementService, (real) =>
       ThreadManagement.ThreadManagementService.of({
         ...real,
+        ...(input.notice === undefined
+          ? {}
+          : {
+              waitForThread: ({ threadId }) =>
+                Effect.succeed({
+                  threadId,
+                  run: completedRun(threadId, MessageId.make("message:launched")),
+                  timedOut: false,
+                }),
+              dispatch: (command) =>
+                Deferred.succeed(input.notice!, command).pipe(
+                  Effect.as({ sequence: 1, storedEvents: [] }),
+                ),
+            }),
         // A thread exists once a launch started it.
         getThreadShell: (threadId) => {
           if (threadId === input.callerThread?.id) return Effect.succeed(input.callerThread);
@@ -180,15 +225,21 @@ const clientLaunchHarness = (input: {
           const launchedThreadId = launch.threadId ?? ThreadId.make("thread:launched");
           return Effect.succeed({
             threadId: launchedThreadId,
-            projection: idleThreadProjection({
-              ...liveThreadShell(launchedThreadId, {
-                runtimeMode: launch.runtimeMode,
-                interactionMode: launch.interactionMode,
+            projection: {
+              ...idleThreadProjection({
+                ...liveThreadShell(launchedThreadId, {
+                  runtimeMode: launch.runtimeMode,
+                  interactionMode: launch.interactionMode,
+                }),
+                projectId: launch.projectId,
+                title: launch.title,
+                modelSelection: launch.modelSelection ?? modelSelection,
               }),
-              projectId: launch.projectId,
-              title: launch.title,
-              modelSelection: launch.modelSelection ?? modelSelection,
-            }),
+              runs:
+                input.notice === undefined || launch.initialMessage?.messageId === undefined
+                  ? []
+                  : [completedRun(launchedThreadId, launch.initialMessage.messageId)],
+            },
             resumed: false,
           });
         },
@@ -543,6 +594,56 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
 
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+    }),
+  ),
+);
+
+it.effect("notifyOnCompletion wakes a calling thread and warns an outside client it cannot", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launch = Effect.fn("test.launchNotified")(function* (
+        harness: Partial<Parameters<typeof clientLaunchHarness>[0]>,
+        params: { readonly notifyOnCompletion?: boolean },
+      ) {
+        const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched: [],
+          ...harness,
+        });
+        const results = yield* call("t3_thread_launch", {
+          projectId,
+          title: "Worker",
+          message: "Go",
+          modelSelection,
+          ...params,
+        });
+        return results.at(-1)?.result;
+      });
+
+      expect(yield* launch({}, { notifyOnCompletion: true })).toMatchObject({
+        notifyOnCompletionWarning: expect.stringContaining("poll t3_thread_wait"),
+      });
+      for (const params of [{}, { notifyOnCompletion: false }]) {
+        const quiet = yield* launch({}, params);
+        expect(quiet).toHaveProperty("threadId");
+        expect(quiet).not.toHaveProperty("notifyOnCompletionWarning");
+      }
+
+      // A linked environment may be launching for a thread there, which it wakes itself.
+      const linked = yield* launch({ linked: true }, { notifyOnCompletion: true });
+      expect(linked).toHaveProperty("threadId");
+      expect(linked).not.toHaveProperty("notifyOnCompletionWarning");
+
+      const notice = yield* Deferred.make<OrchestrationV2ServerCommand>();
+      const callerThread = liveThreadShell(ThreadId.make("thread:caller"));
+      const fromThread = yield* launch({ callerThread, notice }, { notifyOnCompletion: true });
+      expect(fromThread).toMatchObject({ runId: "run:launched" });
+      expect(fromThread).not.toHaveProperty("notifyOnCompletionWarning");
+      expect(yield* Deferred.await(notice)).toMatchObject({
+        type: "message.dispatch",
+        threadId: callerThread.id,
+        notification: { outcome: "completed" },
+      });
     }),
   ),
 );

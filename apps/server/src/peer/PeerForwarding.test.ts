@@ -591,13 +591,17 @@ const makeLaptop = Effect.gen(function* () {
         ),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
-  const callAsClient = (name: string, args: Record<string, unknown>) =>
+  const callAsClient = (
+    name: string,
+    args: Record<string, unknown>,
+    access: AuthMcpClientAccess = "read-only",
+  ) =>
     server.callTool({ name, arguments: args }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         ...scopeOf("outside-client"),
         requestNamespace: "client:session-1",
         thread: undefined,
-        client: { sessionId: "session-1", label: "claude.ai", access: "read-only" },
+        client: { sessionId: "session-1", label: "claude.ai", access },
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
@@ -855,6 +859,26 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+
+      // Only a thread here can be woken by a launch there; an outside client is told so.
+      const notify = { clientRequestId: "launch-3", notifyOnCompletion: true };
+      const fromThread = yield* launch("thread:laptop-full", notify);
+      expect(fromThread.isError).toBe(false);
+      expect(fromThread.structuredContent).not.toHaveProperty("notifyOnCompletionWarning");
+      const fromClient = yield* a.callAsClient(
+        "t3_thread_launch",
+        {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Run the suite there",
+          modelSelection: codex,
+          ...notify,
+        },
+        "full-access",
+      );
+      expect(fromClient.structuredContent).toMatchObject({
+        notifyOnCompletionWarning: expect.stringContaining("poll t3_thread_wait"),
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

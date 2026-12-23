@@ -204,7 +204,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     notifyOnCompletion: Schema.optional(
       Schema.Boolean.annotate({
         description:
-          "Wake you once when its first run ends, only to act on its result. Best effort.",
+          "Wake T3 Code threads to act on first run's result. Others poll t3_thread_wait.",
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
@@ -219,6 +219,8 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
+    /** Set when an outside client passed `notifyOnCompletion`, which cannot wake it. */
+    notifyOnCompletionWarning: Schema.optional(Schema.String),
   }),
   dependencies: [
     ...shared.dependencies,
