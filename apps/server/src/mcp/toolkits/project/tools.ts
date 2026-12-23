@@ -204,7 +204,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     notifyOnCompletion: Schema.optional(
       Schema.Boolean.annotate({
         description:
-          "Wake you once when its first run ends, only to act on its result. Best effort. Only if you are a T3 Code thread; outside clients poll `t3_thread_wait`.",
+          "Wake T3 Code threads to act on first run's result. Others poll t3_thread_wait.",
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
