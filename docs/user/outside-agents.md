@@ -71,14 +71,14 @@ Then have the agent pass `notifyOnCompletion: true` to `t3_thread_launch`. A rep
 }
 ```
 
-- The first turn and every later one each send their own notice, with their own `runId`. That includes a turn you start by typing in the thread yourself. The agent passes nothing extra to `t3_thread_send`.
+- The first turn and every later one each send their own notice, with their own `runId`. That includes a turn you start by typing in the thread yourself, or one a scheduled task or a pull request watch starts. The agent passes nothing extra to `t3_thread_send`.
 - A message that steers the running turn sends no notice of its own; that turn's notice covers it. A queued message sends one when it runs as its own turn.
 - `outcome` is `completed`, `failed`, `interrupted`, `cancelled` or `rolled_back`.
 - Threads you start yourself, threads launched by another T3 Code thread, forks and subagents never call it.
 - A delivery that fails is retried twice, then only logged. Because a slow receiver can get the same notice twice, use `runId` to ignore repeats.
 - A notice is lost if the turn takes more than 24 hours.
-- T3 Code forgets which threads to follow when the server restarts, so neither a turn that was running nor any later one sends a notice. Repeating the launch with the same `clientRequestId` follows the thread again; it also sends the first turn's notice again.
-- A thread launched in a [linked environment](./remote-access.md#link-another-environment) sends a notice only for its first turn.
+- Server restarts and updates don't lose notices: T3 Code keeps following the thread until you delete it, and a turn the restart cut off sends its notice once it ends.
+- A thread launched in a [linked environment](./remote-access.md#link-another-environment) sends a notice only for its first turn, and none if this server restarts before that turn ends.
 
 ## Host scripts (`t3 thread`)
 

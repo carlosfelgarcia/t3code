@@ -1,11 +1,14 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
 import {
   HttpClient,
@@ -16,6 +19,7 @@ import {
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
+import * as ServerConfig from "../config.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -126,8 +130,17 @@ const followedBot = Effect.gen(function* () {
       }),
     ),
   );
+  // Built once, so a second webhook service finds what the first one saved.
+  const config = yield* Layer.build(
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-completion-webhook-" }).pipe(
+      Layer.provideMerge(NodeServices.layer),
+    ),
+  );
+  const servers = yield* Scope.fork(yield* Effect.scope);
+  let server = yield* Scope.fork(servers);
   const layerWebhook = CompletionWebhook.layer.pipe(
     Layer.provide(layerHttp),
+    Layer.provide(Layer.succeedContext(config)),
     Layer.provide(ThreadManagement.layer),
     Layer.provide(CommandReceiptStore.layer),
     Layer.provide(
@@ -138,15 +151,26 @@ const followedBot = Effect.gen(function* () {
     Effect.flatMap((orchestrator) => orchestrator.getThreadProjection(bot)),
     Effect.orDie,
   );
+  const start = Effect.suspend(() => Layer.buildWithScope(Layer.fresh(layerWebhook), server)).pipe(
+    Effect.orDie,
+  );
   return {
+    stopServer: Story.use(
+      "the webhook's server stops",
+      Effect.suspend(() => Scope.close(server, Exit.void)),
+    ),
+    startServer: Story.use(
+      "the webhook's server starts again",
+      Effect.gen(function* () {
+        server = yield* Scope.fork(servers);
+        yield* start;
+      }),
+    ),
     follow: Story.use(
       "follow the bot's launch",
       Effect.gen(function* () {
         const { thread, runs } = yield* botThread;
-        const webhook = Context.get(
-          yield* Layer.build(layerWebhook).pipe(Effect.orDie),
-          CompletionWebhook.CompletionWebhook,
-        );
+        const webhook = Context.get(yield* start, CompletionWebhook.CompletionWebhook);
         yield* webhook.follow({
           threadId: bot,
           projectId: thread.projectId,
@@ -206,6 +230,46 @@ it.effect("posts once for each later turn of a followed thread, and for no other
       Story.when(Thread.stop(bot)),
       Story.turnInterrupts(bot),
       nextPostIsForRun(3, "interrupted"),
+    );
+  }),
+);
+
+it.effect("follows a thread across a restart, without repeating a notice", () =>
+  Effect.gen(function* () {
+    const { follow, nextPostIsForRun, startServer, stopServer } = yield* followedBot;
+    yield* story(
+      Story.runningTurn(bot, "go"),
+      follow,
+      Story.emit(Provider.turnCompleted(bot)),
+      nextPostIsForRun(0),
+
+      Story.when(Thread.send(bot, "running at the restart", fromBot)),
+      Story.turnStarts(bot, /running at the restart$/),
+      stopServer,
+      Story.when(Thread.queue(bot, "created during the restart", fromBot)),
+      Story.emit(Provider.turnCompleted(bot)),
+      Story.turnStarts(bot, /created during the restart$/),
+      startServer,
+      nextPostIsForRun(1),
+      Story.emit(Provider.turnCompleted(bot)),
+      nextPostIsForRun(2),
+
+      stopServer,
+      startServer,
+      Story.when(Thread.send(bot, "sent to an idle thread", fromBot)),
+      Story.turnStarts(bot, /sent to an idle thread$/),
+
+      // The cut turn's notice waits for the run that continues it, which sends none of its own.
+      stopServer,
+      Story.reconcile("startup", { abortInFlightCalls: true }),
+      startServer,
+      Story.turnStarts(bot, /^Continue where you left off/),
+      Story.emit(Provider.turnCompleted(bot)),
+      nextPostIsForRun(3),
+      Story.when(Thread.send(bot, "after it", fromBot)),
+      Story.turnStarts(bot, /after it$/),
+      Story.emit(Provider.turnCompleted(bot)),
+      nextPostIsForRun(5),
     );
   }),
 );
