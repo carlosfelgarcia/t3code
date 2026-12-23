@@ -325,6 +325,9 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
   (effect) => effect.pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
 );
 
+const NOTIFY_ON_COMPLETION_WARNING =
+  "notifyOnCompletion only wakes a calling T3 Code thread. Outside MCP clients are not notified when this thread finishes; poll t3_thread_wait or t3_thread_read instead.";
+
 const launchesThread = McpToolAccess.startsThreads(
   (input: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) => input,
   (input, { runtimeMode, interactionMode, linkOrigin }) =>
@@ -729,6 +732,12 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
+        // A linked environment knows whether a thread there asked, so it warns its own client.
+        ...(input.notifyOnCompletion === true &&
+        caller === undefined &&
+        scope.client?.linked !== true
+          ? { notifyOnCompletionWarning: NOTIFY_ON_COMPLETION_WARNING }
+          : {}),
       };
     }),
   // The launched thread carries the caller's link, if it has one.
@@ -753,6 +762,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             },
             environmentId,
           );
+        if (input.notifyOnCompletion === true && caller === undefined)
+          return { ...launched, notifyOnCompletionWarning: NOTIFY_ON_COMPLETION_WARNING };
         // A task or a workflow step there belongs to its run here, not to a group.
         if (
           caller === undefined ||
