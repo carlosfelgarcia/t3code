@@ -302,6 +302,7 @@ const clientLaunchHarness = (input: {
         ).pipe(Layer.provide(layerSupport));
 
   const layerWebhook = CompletionWebhook.layer.pipe(
+    Layer.provide(layerWrappedThreads),
     Layer.provide(layerSupport),
     Layer.provide(
       Layer.succeed(

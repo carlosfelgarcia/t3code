@@ -30,7 +30,14 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { TestClock } from "effect/testing";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpBody,
+  HttpClient,
+  HttpClientRequest,
+  HttpRouter,
+  HttpServer,
+} from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -312,12 +319,7 @@ const layerRecordingTools = (calls: Array<unknown>) => {
   ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(layerLiveThreadShell),
-    Layer.provide(
-      Layer.succeed(CompletionWebhook.CompletionWebhook, {
-        enabled: Effect.succeed(false),
-        send: () => Effect.void,
-      }),
-    ),
+    Layer.provide(CompletionWebhook.layer.pipe(Layer.provide(FetchHttpClient.layer))),
     Layer.provide(makeLayerMcpSupport("t3-mcp-http-server-test-")),
     Layer.provideMerge(NodeServices.layer),
   );

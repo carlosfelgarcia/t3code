@@ -233,8 +233,6 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
 
-const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
-
 interface LaunchedRun {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
@@ -253,7 +251,7 @@ const awaitLaunchEnd = Effect.fn("mcp.awaitLaunchEnd")(function* (
     const result = yield* threads.waitForThread({
       ...wait,
       projectId: launched.projectId,
-      timeoutMs: NOTICE_WAIT_MS,
+      timeoutMs: CompletionWebhook.NOTICE_WAIT_MS,
       untilDelegatedWorkSettled: true,
     });
     const run = result.timedOut ? undefined : (result.resultRun ?? result.run);
@@ -271,7 +269,7 @@ const awaitLaunchEnd = Effect.fn("mcp.awaitLaunchEnd")(function* (
         while: (result) => result.timedOut,
         schedule: Schedule.spaced("1 second"),
       }),
-      Effect.timeoutOption(NOTICE_WAIT_MS),
+      Effect.timeoutOption(CompletionWebhook.NOTICE_WAIT_MS),
       Effect.map(
         Option.match({
           onNone: () => undefined,
@@ -333,12 +331,13 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
 
 /**
  * For `notifyOnCompletion` from an outside client, which has no thread to wake: posts to the
- * completion webhook once the launch ends, as best effort as `notifyWhenLaunchEnds`.
+ * completion webhook once a launch in a linked environment ends, as best effort as
+ * `notifyWhenLaunchEnds`. Later turns there send no events here, so only the first one posts.
  */
-const postWhenLaunchEnds = Effect.fn("mcp.postWhenLaunchEnds")(
+const postWhenLinkedLaunchEnds = Effect.fn("mcp.postWhenLinkedLaunchEnds")(
   function* (
     launched: LaunchedRun & { readonly link: string; readonly title: string },
-    environmentId?: EnvironmentId,
+    environmentId: EnvironmentId,
   ) {
     const outcome = yield* awaitLaunchEnd(launched, environmentId);
     if (outcome === undefined || outcome === "idle") return;
@@ -758,12 +757,10 @@ const launchesThread = McpToolAccess.startsThreads(
       // A linked environment knows whether a thread there asked, so it tells its own client.
       const outsideClientAsked =
         input.notifyOnCompletion === true && caller === undefined && scope.client?.linked !== true;
-      const posts =
-        outsideClientAsked &&
-        run !== undefined &&
-        (yield* (yield* CompletionWebhook.CompletionWebhook).enabled);
+      const webhook = yield* CompletionWebhook.CompletionWebhook;
+      const posts = outsideClientAsked && run !== undefined && (yield* webhook.enabled);
       if (posts)
-        yield* postWhenLaunchEnds({
+        yield* webhook.follow({
           threadId: thread.id,
           projectId: thread.projectId,
           runId: run.id,
@@ -812,7 +809,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             !(yield* (yield* CompletionWebhook.CompletionWebhook).enabled)
           )
             return { ...launched, notifyOnCompletionWarning: NOTIFY_ON_COMPLETION_WARNING };
-          yield* postWhenLaunchEnds({ ...launched, runId, title: input.title }, environmentId);
+          yield* postWhenLinkedLaunchEnds(
+            { ...launched, runId, title: input.title },
+            environmentId,
+          );
           return launched;
         }
         // A task or a workflow step there belongs to its run here, not to a group.
