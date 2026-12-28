@@ -1,5 +1,5 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import type { VcsCommitGraphCommit } from "@t3tools/contracts";
+import type { VcsCommitGraphCommit } from "@t3tools/contracts/git";
 import { useGT } from "gt-react";
 import { TagIcon } from "lucide-react";
 import { memo, type Ref } from "react";

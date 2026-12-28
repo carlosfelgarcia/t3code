@@ -1,4 +1,4 @@
-import type { IssueRelation, IssueRelationSummary, IssueRelations } from "@t3tools/contracts";
+import type { IssueRelation, IssueRelationSummary, IssueRelations } from "@t3tools/contracts/issue";
 
 import type * as Relations from "./issueRelations.graphql.ts";
 import { toIssueState } from "./gitHubIssueJson.ts";

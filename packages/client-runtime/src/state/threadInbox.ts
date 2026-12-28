@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
-import { DEFAULT_SIDEBAR_INBOX_ORDER, type SidebarInboxOrder } from "@t3tools/contracts";
+import { DEFAULT_SIDEBAR_INBOX_ORDER, type SidebarInboxOrder } from "@t3tools/contracts/settings";
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import {
   activeOrderKeyAt,

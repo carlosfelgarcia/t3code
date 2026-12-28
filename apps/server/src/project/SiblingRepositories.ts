@@ -1,4 +1,7 @@
-import type { ProjectListSiblingRepositoriesInput, SiblingRepository } from "@t3tools/contracts";
+import type {
+  ProjectListSiblingRepositoriesInput,
+  SiblingRepository,
+} from "@t3tools/contracts/project";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

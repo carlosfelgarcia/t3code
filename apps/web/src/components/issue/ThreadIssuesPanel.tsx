@@ -12,19 +12,18 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { inferProjectTitleFromPath } from "@t3tools/client-runtime/state/projects";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import {
-  AuthOrchestrationOperateScope,
   threadIssueKeysEqual,
-  type ContextMenuItem,
-  type EnvironmentId,
   type IssueInvolvement,
   type IssueListInput,
   type IssueListState,
   type IssueListSort,
-  type ProjectId,
-  type ScopedThreadRef,
-  type SiblingRepository,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { SiblingRepository } from "@t3tools/contracts/project";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import {
   ArrowDownUpIcon,

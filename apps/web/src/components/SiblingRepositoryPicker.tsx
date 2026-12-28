@@ -1,6 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
-import type { SiblingRepository } from "@t3tools/contracts";
+import type { SiblingRepository } from "@t3tools/contracts/project";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { T, useGT } from "gt-react";
 import { CheckIcon } from "lucide-react";

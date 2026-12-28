@@ -1,12 +1,12 @@
 import { useAtomMount } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   GIT_COMMIT_GRAPH_DEFAULT_LIMIT,
   GIT_COMMIT_GRAPH_MAX_LIMIT,
   type VcsCommitGraphCommit,
   type VcsRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
 import { msg, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
