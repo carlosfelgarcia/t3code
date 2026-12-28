@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, VcsRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { VcsRef } from "@t3tools/contracts/git";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowDownIcon,

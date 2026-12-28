@@ -1,4 +1,4 @@
-import type { VcsRef } from "@t3tools/contracts";
+import type { VcsRef } from "@t3tools/contracts/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 
 export type NewThreadCheckout =

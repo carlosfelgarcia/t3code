@@ -1,12 +1,7 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type {
-  EnvironmentId,
-  IssueListEntry,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadId,
-  ThreadIssueLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { IssueListEntry, ThreadIssueLink } from "@t3tools/contracts/issue";
 import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 

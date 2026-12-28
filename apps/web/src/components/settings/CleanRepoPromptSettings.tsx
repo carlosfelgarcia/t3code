@@ -1,4 +1,4 @@
-import { DEFAULT_CLEAN_REPO_PROMPT } from "@t3tools/contracts";
+import { DEFAULT_CLEAN_REPO_PROMPT } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
 import { useRef } from "react";
 

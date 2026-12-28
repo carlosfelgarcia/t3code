@@ -1,9 +1,6 @@
-import type {
-  EnvironmentId,
-  IssueRelation,
-  IssueRelations,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { IssueRelation, IssueRelations } from "@t3tools/contracts/issue";
 import { useGT } from "gt-react";
 import type { MouseEvent } from "react";
 

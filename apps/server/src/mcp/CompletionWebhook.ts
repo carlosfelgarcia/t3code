@@ -1,18 +1,20 @@
 import {
   EnvironmentId,
-  idleCompactionOf,
   type MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  idleCompactionOf,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Notification,
   type OrchestrationV2Run,
   type OrchestrationV2RunStatus,
   type OrchestrationV2ThreadStreamItem,
-  type OrchestratorMcpFailure,
-  type PeerLinkThreadReadError,
-  ProjectId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { PeerLinkThreadReadError } from "@t3tools/contracts/peerLink";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Context from "effect/Context";
@@ -25,7 +27,9 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { cancelledBeforeStart, runOutcome } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ServerConfig from "../config.ts";
@@ -40,7 +44,7 @@ import * as ServerSettings from "../serverSettings.ts";
 const ATTEMPT_TIMEOUT = "10 seconds";
 const RETRIES = 2;
 /** How long a turn and the work it delegated may take before its notice is dropped. */
-export const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
+const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 /** Outlasts the longest pause before a dropped link is tried again. */
 const CATCH_UP_SECONDS = 6 * 60;
 

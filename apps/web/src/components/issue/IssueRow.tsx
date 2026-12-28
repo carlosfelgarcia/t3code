@@ -1,5 +1,5 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
-import type { IssueRelationSummary } from "@t3tools/contracts";
+import type { IssueRelationSummary } from "@t3tools/contracts/issue";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import { useGT } from "gt-react";
 import { BanIcon, ListChecksIcon, MessageSquareIcon } from "lucide-react";
