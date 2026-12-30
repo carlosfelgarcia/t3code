@@ -38,8 +38,8 @@ The first time an outside agent connects, approve its sign-in page (via your T3 
 Tools that act as a running T3 thread (`delegate_task`, `create_threads`, `request_secret`, `html_render`, `preview_*`, `device_*`, `t3_worktree_handoff`) only work for agents running **inside** T3 Code.
 
 - Use `t3_thread_launch` + `t3_thread_wait` / `t3_thread_read` to run and follow work.
+- T3 Code can't wake an outside agent when a run ends, but it can call your bot through a [completion webhook](#completion-webhook). Without one, the launch reply tells the agent how to wait for the run and any work it delegated. If you only want the thread started, or want the agent to stop waiting after a set time, say so.
 - If a launch reply is lost, call `t3_thread_list` from the same session with the original `clientRequestId`, project and environment. Use `allProjects: true` for Scratch. An empty list can mean the launch is still in flight. Retrying `t3_thread_launch` can start work if the first request never arrived.
-- To hear about a finished thread without polling, set a [completion webhook](#completion-webhook).
 - Pass `projectId` or `threadId` explicitly (or `allProjects: true` on `t3_thread_list`).
 - **MCP Events (`io.modelcontextprotocol/events`)**: Bots can poll, stream, or subscribe via HTTPS webhooks (up to 1-hour leases; latest 1,000 milestones buffered in memory) for turn, approval, guest, PR watch, and workflow events. For local webhook testing, set `T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1` on the server.
 
@@ -58,7 +58,7 @@ T3 Code can POST to an address of yours each time a thread an outside agent laun
 
 T3 Code reads the file as soon as it's saved, moves the key to its secret store and leaves dots in its place. To turn the webhook off, clear `url` or `key`. The address must use `https://`, except for a receiver on the server machine itself.
 
-Then have the agent pass `notifyOnCompletion: true` to `t3_thread_launch`. A reply without `notifyOnCompletionWarning` means the webhook will be called. When a turn of that thread and the work it delegated end, T3 Code sends this once, with the header `Authorization: Bearer <key>`:
+Then have the agent pass `notifyOnCompletion: true` to `t3_thread_launch`. If the reply has a `runId` and no `next`, the webhook will be called. A `next` means it won't be, and tells the agent how to wait instead. When a turn of that thread and the work it delegated end, T3 Code sends this once, with the header `Authorization: Bearer <key>`:
 
 ```json
 {
