@@ -305,18 +305,29 @@ const wrapBoxLaunches = (seen: Ref.Ref<Seen>) =>
           })).pipe(
             Effect.as({
               threadId: input.threadId!,
-              projection: idleThreadProjection({
-                ...liveThreadShell(input.threadId!, {
-                  runtimeMode: input.runtimeMode,
-                  interactionMode: input.interactionMode,
+              projection: {
+                ...idleThreadProjection({
+                  ...liveThreadShell(input.threadId!, {
+                    runtimeMode: input.runtimeMode,
+                    interactionMode: input.interactionMode,
+                  }),
+                  projectId: input.projectId,
+                  title: input.title,
+                  modelSelection: input.modelSelection ?? {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    model: "gpt-5.4",
+                  },
                 }),
-                projectId: input.projectId,
-                title: input.title,
-                modelSelection: input.modelSelection ?? {
-                  instanceId: ProviderInstanceId.make("codex"),
-                  model: "gpt-5.4",
-                },
-              }),
+                runs:
+                  input.initialMessage === undefined
+                    ? []
+                    : [
+                        {
+                          ...makeRun(input.threadId!, "running"),
+                          userMessageId: input.initialMessage.messageId!,
+                        },
+                      ],
+              },
               resumed: false,
             }),
           ),
@@ -676,7 +687,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
           {
             threadId: boxThread,
             runtimeMode: "auto",
-            link: expect.any(String),
+            link: `t3-thread://v2/${box.environmentId}/${boxThread}`,
             settledAt: null,
             snoozedUntil: null,
           },
@@ -907,6 +918,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
+      expect(first.structuredContent).not.toHaveProperty("next");
 
       // An escalation past the caller's own modes is refused here.
       const escalated = yield* launch("thread:laptop-plan", { interactionMode: "default" });
@@ -923,25 +935,27 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(2);
 
-      // Only a thread here can be woken by a launch there; an outside client is told so.
-      const notify = { clientRequestId: "launch-3", notifyOnCompletion: true };
-      const fromThread = yield* launch("thread:laptop-full", notify);
-      expect(fromThread.isError).toBe(false);
-      expect(fromThread.structuredContent).not.toHaveProperty("notifyOnCompletionWarning");
-      const fromClient = yield* a.callAsClient(
+      // An outside client here has no thread to wake, so it is told how to follow the run there.
+      const outside = yield* a.callAsClient(
         "t3_thread_launch",
         {
           environmentId: box.environmentId,
           projectId: boxProject,
           title: "Run the suite there",
           modelSelection: codex,
-          ...notify,
+          message: "Run the suite.",
         },
         "full-access",
       );
-      expect(fromClient.structuredContent).toMatchObject({
-        notifyOnCompletionWarning: expect.stringContaining("poll t3_thread_wait"),
-      });
+      const { threadId, runId, next } = outside.structuredContent as Record<string, string>;
+      expect(next).toContain(
+        JSON.stringify({
+          environmentId: box.environmentId,
+          threadId,
+          runId,
+          untilDelegatedWorkSettled: true,
+        }),
+      );
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

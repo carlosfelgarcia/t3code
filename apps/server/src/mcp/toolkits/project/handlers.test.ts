@@ -71,6 +71,7 @@ const clientLaunchHarness = (input: {
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
+  readonly overrideThreadEnvMode?: "local" | "worktree";
   /** The environment's default model, for a project without its own, turned off in the model list. */
   readonly hiddenEnvironmentModel?: ModelSelection;
   readonly defaultAutoPull?: boolean;
@@ -162,12 +163,19 @@ const clientLaunchHarness = (input: {
       ...(input.defaultThreadEnvMode === undefined
         ? {}
         : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-      ...(input.overrideModel === undefined
+      ...(input.overrideModel === undefined && input.overrideThreadEnvMode === undefined
         ? {}
         : {
             projectSettingsFolded: true,
             projectSettingsOverrides: {
-              [projectId]: { defaultModelSelection: input.overrideModel },
+              [projectId]: {
+                ...(input.overrideModel === undefined
+                  ? {}
+                  : { defaultModelSelection: input.overrideModel }),
+                ...(input.overrideThreadEnvMode === undefined
+                  ? {}
+                  : { defaultThreadEnvMode: input.overrideThreadEnvMode }),
+              },
             },
           }),
     },
@@ -277,9 +285,29 @@ const clientLaunchHarness = (input: {
                 modelSelection: launch.modelSelection ?? modelSelection,
               }),
               runs:
-                input.notice === undefined || launch.initialMessage?.messageId === undefined
+                launch.initialMessage === undefined
                   ? []
-                  : [completedRun(launchedThreadId, launch.initialMessage.messageId)],
+                  : input.notice !== undefined
+                    ? [completedRun(launchedThreadId, launch.initialMessage.messageId!)]
+                    : [
+                        {
+                          id: RunId.make(`run:${launchedThreadId}`),
+                          threadId: launchedThreadId,
+                          ordinal: 1,
+                          providerInstanceId: modelSelection.instanceId,
+                          modelSelection: launch.modelSelection ?? modelSelection,
+                          providerThreadId: null,
+                          userMessageId: launch.initialMessage.messageId!,
+                          rootNodeId: null,
+                          activeAttemptId: null,
+                          status: "starting",
+                          requestedAt: DateTime.makeUnsafe(0),
+                          startedAt: null,
+                          completedAt: null,
+                          checkpointId: null,
+                          contextHandoffId: null,
+                        },
+                      ],
             },
             resumed: false,
           });
@@ -633,6 +661,39 @@ it.effect("launches a review only with PR access and a recognized URL", () =>
   ),
 );
 
+it.effect("a launch refusing a sent attachment says how to prepare a fresh upload", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+      });
+      const result = yield* call("t3_thread_launch", {
+        projectId,
+        modelSelection,
+        title: "Reuse",
+        message: "Look at this",
+        attachments: [
+          {
+            type: "image",
+            id: "thread-source-c4d0134a-3f9e-4384-bcc1-74a09c5eadc7",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 68,
+          },
+        ],
+      });
+
+      expect(launched).toHaveLength(0);
+      expect(result.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("t3_attachment_prepare_upload"),
+      });
+    }),
+  ),
+);
+
 it.effect("a worker launched by a thread starts with that thread's tool overrides", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -656,14 +717,22 @@ it.effect("a worker launched by a thread starts with that thread's tool override
           toolOverrides,
         },
       });
-      yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
+      const result = yield* call("t3_thread_launch", {
+        projectId,
+        title: "Worker",
+        modelSelection,
+        message: "Fix the bug",
+      });
 
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+      // T3 can wake a thread, so only callers outside one are told to wait.
+      expect(result.at(-1)?.result).toMatchObject({ runId: expect.any(String) });
+      expect(result.at(-1)?.result).not.toHaveProperty("next");
     }),
   ),
 );
 
-it.effect("notifyOnCompletion wakes a calling thread and warns an outside client it cannot", () =>
+it.effect("notifyOnCompletion wakes a calling thread and tells an outside client to wait", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const launch = Effect.fn("test.launchNotified")(function* (
@@ -685,25 +754,22 @@ it.effect("notifyOnCompletion wakes a calling thread and warns an outside client
         return results.at(-1)?.result;
       });
 
-      expect(yield* launch({}, { notifyOnCompletion: true })).toMatchObject({
-        notifyOnCompletionWarning: expect.stringContaining("poll t3_thread_wait"),
-      });
-      for (const params of [{}, { notifyOnCompletion: false }]) {
-        const quiet = yield* launch({}, params);
-        expect(quiet).toHaveProperty("threadId");
-        expect(quiet).not.toHaveProperty("notifyOnCompletionWarning");
+      for (const params of [{}, { notifyOnCompletion: false }, { notifyOnCompletion: true }]) {
+        expect(yield* launch({}, params)).toMatchObject({
+          next: expect.stringContaining("t3_thread_wait"),
+        });
       }
 
       // A linked environment may be launching for a thread there, which it wakes itself.
       const linked = yield* launch({ linked: true }, { notifyOnCompletion: true });
       expect(linked).toHaveProperty("threadId");
-      expect(linked).not.toHaveProperty("notifyOnCompletionWarning");
+      expect(linked).not.toHaveProperty("next");
 
       const notice = yield* Deferred.make<OrchestrationV2ServerCommand>();
       const callerThread = liveThreadShell(ThreadId.make("thread:caller"));
       const fromThread = yield* launch({ callerThread, notice }, { notifyOnCompletion: true });
       expect(fromThread).toMatchObject({ runId: "run:launched" });
-      expect(fromThread).not.toHaveProperty("notifyOnCompletionWarning");
+      expect(fromThread).not.toHaveProperty("next");
       expect(yield* Deferred.await(notice)).toMatchObject({
         type: "message.dispatch",
         threadId: callerThread.id,
@@ -786,7 +852,7 @@ it.effect(
         );
         for (const unusable of [{ url: "" }, { key: "" }, { url: "http://bot.example.com/hook" }]) {
           const { result } = yield* launch({ webhook: { ...webhook, ...unusable } }, follow);
-          expect(result).toHaveProperty("notifyOnCompletionWarning");
+          expect(result).toHaveProperty("next");
         }
 
         // A broken receiver costs only the notice.
@@ -802,7 +868,7 @@ it.effect(
           { ...follow, clientRequestId: "launch-1" },
           2,
         );
-        expect(result).not.toHaveProperty("notifyOnCompletionWarning");
+        expect(result).not.toHaveProperty("next");
         yield* Deferred.await(posted);
         const { threadId, link } = result as { readonly threadId: string; readonly link: string };
         expect(posts).toEqual([
@@ -826,6 +892,20 @@ it.effect("a launch with a model its provider does not advertise creates no thre
   Effect.scoped(
     Effect.gen(function* () {
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const configuredFast: ServerProvider["models"][number]["capabilities"] = {
+        optionDescriptors: [
+          {
+            id: "serviceTier",
+            label: "Service Tier",
+            type: "select",
+            options: [
+              { id: "default", label: "Standard" },
+              { id: "priority", label: "Fast", isDefault: true },
+            ],
+            currentValue: "priority",
+          },
+        ],
+      };
       const providers: ServerProvider[] = ["claudeAgent", "codex"].map((driver) => ({
         instanceId: ProviderInstanceId.make(driver),
         driver: ProviderDriverKind.make(driver),
@@ -844,7 +924,7 @@ it.effect("a launch with a model its provider does not advertise creates no thre
                 isCustom: false,
                 capabilities: null,
               }
-            : { slug: "gpt-5.4", name: "GPT", isCustom: false, capabilities: null },
+            : { slug: "gpt-5.4", name: "GPT", isCustom: false, capabilities: configuredFast },
         ],
         slashCommands: [],
         skills: [],
@@ -858,8 +938,13 @@ it.effect("a launch with a model its provider does not advertise creates no thre
                   slashCommands: [],
                   skills: [],
                   models: [
-                    { slug: "gpt-5.4", name: "GPT", isCustom: false, capabilities: null },
-                    { slug: "folder-local", name: "Local", isCustom: false, capabilities: null },
+                    { slug: "gpt-5.4", name: "GPT", isCustom: false, capabilities: configuredFast },
+                    {
+                      slug: "folder-local",
+                      name: "Local",
+                      isCustom: false,
+                      capabilities: configuredFast,
+                    },
                   ],
                 },
               ]
@@ -869,6 +954,8 @@ it.effect("a launch with a model its provider does not advertise creates no thre
         runtimeModeCeiling: "auto",
         launched,
         providers,
+        linked: true,
+        overrideModel: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
       });
       const launchWith = (instanceId: string, model: string) =>
         call("t3_thread_launch", {
@@ -894,9 +981,18 @@ it.effect("a launch with a model its provider does not advertise creates no thre
         modelSelection: { instanceId: "claudeAgent", model: "Opus" },
       });
       expect(yield* launchWith("codex", "folder-local")).toMatchObject({
-        modelSelection: { instanceId: "codex", model: "folder-local" },
+        modelSelection: {
+          instanceId: "codex",
+          model: "folder-local",
+          // Nobody chose the Fast tier that the user's Codex config sets.
+          options: [{ id: "serviceTier", value: "default" }],
+        },
       });
-      expect(launched).toHaveLength(2);
+      const byDefault = yield* call("t3_thread_launch", { title: "Fix", projectId });
+      expect(byDefault.at(-1)?.result).toMatchObject({
+        modelSelection: { model: "gpt-5.4", options: [{ id: "serviceTier", value: "default" }] },
+      });
+      expect(launched).toHaveLength(3);
     }),
   ),
 );
@@ -1004,8 +1100,12 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
           ...(clientRequestId === undefined ? {} : { clientRequestId }),
         });
 
-      yield* launch("fix-1");
-      yield* launch("fix-1");
+      const first = (yield* launch("fix-1")).at(-1)?.result;
+      const retried = (yield* launch("fix-1")).at(-1)?.result;
+      const { threadId, runId, next } = first as Record<string, string>;
+      // No thread hears that the run ended, so a retry that recovers a lost reply says how to wait too.
+      expect(next).toContain(JSON.stringify({ threadId, runId, untilDelegatedWorkSettled: true }));
+      expect(retried).toEqual(first);
       yield* launch("fix-2");
       yield* launch(undefined);
       yield* launch(undefined);
@@ -1017,6 +1117,9 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
       expect(ids[2]).not.toEqual(ids[0]);
       // Without a key every launch is new.
       expect(ids[3]).not.toEqual(ids[4]);
+
+      const idle = (yield* call("t3_thread_launch", { title: "Idle", projectId })).at(-1)?.result;
+      expect(idle).not.toHaveProperty("next");
     }),
   ),
 );
@@ -1395,18 +1498,24 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
   ),
 );
 
-it.effect("a project read reports the automatic pull that Settings applies", () =>
+it.effect("a project read reports the workspace and automatic pull saved in Settings", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { projectId, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "full-access",
+        defaultThreadEnvMode: "local",
+        overrideThreadEnvMode: "worktree",
         defaultAutoPull: true,
         launched: [],
       });
 
       const result = yield* call("t3_project_read", { projectId });
 
-      expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
+      expect(result.at(-1)?.result).toMatchObject({
+        id: projectId,
+        defaultThreadEnvMode: "worktree",
+        autoPull: true,
+      });
     }),
   ),
 );
