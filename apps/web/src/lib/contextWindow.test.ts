@@ -208,36 +208,38 @@ describe("formatContextWindowTokens", () => {
 });
 
 describe("contextBudget", () => {
-  it("measures usage against 200k, capped at the model's window, which it reports only when it differs", () => {
-    expect(contextBudget({ usedTokens: 100_000, maxTokens: 1_000_000 })).toMatchObject({
+  const budget = (usedTokens: number, maxTokens: number | null, budgetTokens = 200_000) =>
+    contextBudget({ usedTokens, maxTokens, budgetTokens });
+
+  it("measures usage against the budget, capped at the model's window, which it reports only when it differs", () => {
+    expect(budget(100_000, 1_000_000)).toMatchObject({
       budgetTokens: 200_000,
       usedPercentage: 50,
       modelWindowTokens: 1_000_000,
     });
-    expect(contextBudget({ usedTokens: 64_000, maxTokens: 128_000 })).toMatchObject({
+    expect(budget(100_000, 1_000_000, 400_000)).toMatchObject({
+      budgetTokens: 400_000,
+      usedPercentage: 25,
+      modelWindowTokens: 1_000_000,
+    });
+    expect(budget(64_000, 128_000)).toMatchObject({
       budgetTokens: 128_000,
       usedPercentage: 50,
       modelWindowTokens: null,
     });
-    expect(contextBudget({ usedTokens: 30_000, maxTokens: null })).toMatchObject({
+    expect(budget(30_000, null)).toMatchObject({
       budgetTokens: 200_000,
       usedPercentage: 15,
       modelWindowTokens: null,
     });
-    expect(contextBudget({ usedTokens: 30_000, maxTokens: 0 })).toMatchObject({
-      budgetTokens: 200_000,
-      modelWindowTokens: null,
-    });
-    expect(contextBudget({ usedTokens: 250_000, maxTokens: 1_000_000 })).toMatchObject({
-      usedPercentage: 100,
-    });
+    expect(budget(30_000, 0)).toMatchObject({ budgetTokens: 200_000, modelWindowTokens: null });
+    expect(budget(250_000, 1_000_000)).toMatchObject({ usedPercentage: 100 });
   });
 
-  it("turns warning at 50% of the budget and error at 80%", () => {
-    const tone = (usedTokens: number) => contextBudget({ usedTokens, maxTokens: null }).tone;
-    expect(tone(99_999)).toBe("success");
-    expect(tone(100_000)).toBe("warning");
-    expect(tone(159_999)).toBe("warning");
-    expect(tone(160_000)).toBe("error");
+  it("steps through warning at 50% of the budget, high at 65% and error at 80%", () => {
+    const tone = (usedTokens: number) => budget(usedTokens, null).tone;
+    expect(
+      [99_999, 100_000, 129_999, 130_000, 159_999, 160_000].map((usedTokens) => tone(usedTokens)),
+    ).toEqual(["success", "warning", "warning", "high", "high", "error"]);
   });
 });

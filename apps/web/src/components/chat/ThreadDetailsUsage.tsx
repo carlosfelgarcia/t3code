@@ -350,6 +350,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
   const budget = contextBudget({
     usedTokens: usage.usedTokens,
     maxTokens: usage.maxTokens ?? null,
+    budgetTokens: useClientSettings((settings) => settings.contextBudgetTokens),
   });
   const used = Math.round(budget.usedPercentage);
   const threshold = usage.autoCompactThreshold ?? null;
@@ -624,7 +625,8 @@ export function UsageRow({
   readonly label: string;
   /** Bar fill from 0 to 100. Null hides the bar. */
   readonly fill: number | null;
-  readonly tone: UsageTone;
+  /** "high" is the step between warning and error. */
+  readonly tone: UsageTone | "high";
   /** A marker on the bar, from 0 to 100. */
   readonly tick?: number | null;
   readonly value: string;
@@ -670,11 +672,13 @@ export function UsageRow({
                   "forced-colors:bg-[Highlight]",
                   tone === "error"
                     ? "bg-error"
-                    : tone === "warning"
-                      ? "bg-warning"
-                      : muted
-                        ? "bg-muted-foreground"
-                        : "bg-foreground/80",
+                    : tone === "high"
+                      ? "bg-warning-high"
+                      : tone === "warning"
+                        ? "bg-warning"
+                        : muted
+                          ? "bg-muted-foreground"
+                          : "bg-foreground/80",
                 )}
                 style={{ width: `max(${fill}%, 6px)` }}
               />
@@ -695,11 +699,13 @@ export function UsageRow({
             fill === null && "col-span-2",
             tone === "error"
               ? "text-error-foreground"
-              : tone === "warning"
-                ? "text-warning-foreground"
-                : fill === null
-                  ? "text-muted-foreground"
-                  : "text-foreground/80",
+              : tone === "high"
+                ? "text-warning-high-foreground"
+                : tone === "warning"
+                  ? "text-warning-foreground"
+                  : fill === null
+                    ? "text-muted-foreground"
+                    : "text-foreground/80",
           )}
         >
           {value}

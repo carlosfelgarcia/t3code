@@ -597,6 +597,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     !isDefaultThreadDetailsOrder(resolveThreadDetailsOrder(settings))
       ? [gt`Thread details`]
       : []),
+    ...(settings.contextBudgetTokens !== DEFAULT_UNIFIED_SETTINGS.contextBudgetTokens
+      ? [gt`Context budget`]
+      : []),
     ...(settings.diffFilesCollapsed !== DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed
       ? [gt`Default diff file state`]
       : []),
@@ -809,6 +812,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
       sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
       ...RESET_THREAD_DETAILS_ITEMS,
+      contextBudgetTokens: DEFAULT_UNIFIED_SETTINGS.contextBudgetTokens,
       fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
       fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
       fontFamilyCode: DEFAULT_UNIFIED_SETTINGS.fontFamilyCode,

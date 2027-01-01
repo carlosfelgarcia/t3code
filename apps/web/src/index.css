@@ -287,6 +287,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
+  /* The step between warning and error, mixed from both so it follows every theme. */
+  --color-warning-high-foreground: color-mix(
+    in oklab,
+    var(--warning-foreground),
+    var(--error-foreground)
+  );
+  --color-warning-high: color-mix(in oklab, var(--warning), var(--error));
   --color-error-foreground: var(--error-foreground);
   --color-tool-error-icon: var(--tool-error-icon);
   --color-error: var(--error);

@@ -433,6 +433,12 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "context-budget",
+    title: msg("Context budget"),
+    to: "/settings/appearance",
+    searchTerms: [msg("context window limit tokens 200k maximum meter bar color usage")],
+  },
+  {
     id: "sidebar-row-layout",
     title: msg("Sidebar thread rows"),
     to: "/settings/appearance",
@@ -2015,6 +2021,7 @@ const SETTINGS_SUBSECTIONS = {
       "chat-width",
       "html-preview-width",
       "thread-details-items",
+      "context-budget",
       "sidebar-row-layout",
       "effort-display",
       "math-rendering",

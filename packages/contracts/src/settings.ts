@@ -189,6 +189,15 @@ export const PanelAnimationDurationMs = Schema.Int.check(
 export type PanelAnimationDurationMs = typeof PanelAnimationDurationMs.Type;
 const DEFAULT_PANEL_ANIMATION_DURATION_MS: PanelAnimationDurationMs = 0;
 
+export const MIN_CONTEXT_BUDGET_TOKENS = 10_000;
+export const MAX_CONTEXT_BUDGET_TOKENS = 10_000_000;
+export const ContextBudgetTokens = Schema.Int.check(
+  Schema.isBetween({ minimum: MIN_CONTEXT_BUDGET_TOKENS, maximum: MAX_CONTEXT_BUDGET_TOKENS }),
+);
+export type ContextBudgetTokens = typeof ContextBudgetTokens.Type;
+// Quality drops well before most windows run out, so usage is shown against this by default.
+const DEFAULT_CONTEXT_BUDGET_TOKENS: ContextBudgetTokens = 200_000;
+
 export const MIN_INTERFACE_FONT_SIZE = 12;
 export const MAX_INTERFACE_FONT_SIZE = 20;
 export const InterfaceFontSize = Schema.Int.check(
@@ -640,6 +649,10 @@ export const ClientSettingsSchema = Schema.Struct({
   // so new sections appear and unknown ids survive a downgrade. Empty means the default order.
   threadDetailsOrder: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  // What the context meter counts as full. Display only: compaction has its own settings.
+  contextBudgetTokens: ContextBudgetTokens.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CONTEXT_BUDGET_TOKENS)),
   ),
   // Sidebar thread row item ids per line ("top", "title", "bottom", "hidden"). Ids missing from
   // every line use the client's default line, so new items appear and unknown ids survive a downgrade.
