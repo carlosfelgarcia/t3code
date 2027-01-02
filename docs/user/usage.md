@@ -36,7 +36,7 @@ Dates are inclusive UTC. Check `unpricedRecords` for missing prices and `accessR
 
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
 
-Use `/usage-limits` for the current model. Pure API keys rarely report quotas. Antigravity can count the same Google account once per environment. **Use reset** spends banked Codex or Claude reset credits where supported.
+Use `/usage-limits` for the current model. Pure API keys rarely report quotas. Antigravity can count the same Google account once per environment. It hides Claude and GPT limits until you use some of them. To always see them, turn on **Other models** in the **…** menu next to Antigravity. **Use reset** spends banked Codex or Claude reset credits where supported.
 
 On web and desktop, turn on **Context window** in **Settings → Appearance → Thread details** to show the thread's context use against its budget: 200k tokens, or the model's context window when that is smaller. The bar turns yellow at 50%, orange at 65% and red at 80%. Change the budget in **Settings → Appearance → Context budget**. It only changes the bar, not when a thread compacts. For that, see [Claude](./providers-claude.md).
 
